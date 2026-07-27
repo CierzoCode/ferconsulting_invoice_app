@@ -338,6 +338,12 @@ dt { color: var(--muted); } dd { margin: 0; font-weight: 800; text-align: right;
     -webkit-print-color-adjust: exact;
   }
   .logo-block img { max-height: 38pt; width: auto; max-width: 100%; border-radius: 0; display: block; margin: auto; }
+  .company-fincas-lasheras-blanco .logo-block {
+    background: transparent !important;
+  }
+  .company-fincas-lasheras-blanco .logo-block .lasheras-invoice-logo {
+    max-height: 52pt;
+  }
   .company-header-info {
     display: grid !important;
     gap: 1pt;
@@ -565,5 +571,34 @@ dt { color: var(--muted); } dd { margin: 0; font-weight: 800; text-align: right;
     font-size: 5.4pt;
     font-weight: 700;
     line-height: 1.15;
+  }
+  .company-fincas-lasheras-blanco .invoice-footer {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto 1fr 12pt;
+    row-gap: 2.5pt;
+  }
+  .company-fincas-lasheras-blanco .invoice-footer > p:not(.legal):not(.company-line) {
+    grid-column: 1;
+    grid-row: auto;
+    font-size: 7pt;
+    line-height: 1.2;
+    overflow: visible;
+  }
+  .company-fincas-lasheras-blanco .invoice-footer > p:nth-of-type(1) {
+    grid-row: 1;
+  }
+  .company-fincas-lasheras-blanco .invoice-footer > p:nth-of-type(2) {
+    grid-row: 2;
+  }
+  .company-fincas-lasheras-blanco .invoice-footer .legal {
+    grid-column: 1;
+    grid-row: 3;
+    font-size: 6.5pt;
+    line-height: 1.2;
+  }
+  .company-fincas-lasheras-blanco .invoice-footer .company-line {
+    grid-column: 1;
+    grid-row: 4;
+    font-size: 6.2pt;
   }
 }
