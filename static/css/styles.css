@@ -341,8 +341,20 @@ dt { color: var(--muted); } dd { margin: 0; font-weight: 800; text-align: right;
   .company-fincas-lasheras-blanco .logo-block {
     background: transparent !important;
   }
+  .company-fincas-lasheras-blanco .invoice-header,
+  .company-fincas-lasheras-blanco .logo-block,
+  .company-fincas-lasheras-blanco .company-header-info {
+    height: 68pt;
+  }
+  .company-fincas-lasheras-blanco .logo-block {
+    min-height: 68pt;
+  }
   .company-fincas-lasheras-blanco .logo-block .lasheras-invoice-logo {
-    max-height: 52pt;
+    width: auto;
+    max-width: 220pt;
+    max-height: 64pt;
+    object-fit: contain;
+    object-position: center;
   }
   .company-header-info {
     display: grid !important;
