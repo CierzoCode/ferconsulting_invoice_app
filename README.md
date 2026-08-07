@@ -36,7 +36,8 @@ La aplicacion funciona exclusivamente con Supabase. Si faltan las variables de c
 3. Ejecuta `supabase/seed.sql`.
 4. Ejecuta `supabase/lasheras_schema.sql` para crear las tablas independientes de FINCAS LASHERAS BLANCO S.L.
 5. Ejecuta `supabase/lasheras_clients_seed.sql` para dar de alta los clientes del Excel de Fincas.
-6. Copia `.env.example` a `.env` y rellena:
+6. En instalaciones existentes, ejecuta `supabase/migration_fer_credit_notes.sql` para activar las facturas de abono y su numeracion `AB-` independiente.
+7. Copia `.env.example` a `.env` y rellena:
 
 ```bash
 SUPABASE_URL=https://tu-proyecto.supabase.co

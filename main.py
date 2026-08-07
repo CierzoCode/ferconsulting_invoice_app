@@ -17,7 +17,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 try:
     from dotenv import load_dotenv
@@ -46,6 +46,7 @@ COMPANIES = {
         "fiscal_year": 2026,
         "invoice_prefix": "FAC-",
         "proforma_prefix": "PRO-",
+        "credit_note_prefix": "AB-",
         "vat_rate": 0.21,
     },
     "fincas-lasheras-blanco": {
@@ -63,6 +64,7 @@ COMPANIES = {
         "fiscal_year": 2026,
         "invoice_prefix": "",
         "proforma_prefix": "PRO-",
+        "credit_note_prefix": "AB-",
         "vat_rate": 0.21,
     },
 }
@@ -100,6 +102,7 @@ SETTINGS = {
     "fiscal_year": COMPANIES[DEFAULT_COMPANY_SLUG]["fiscal_year"],
     "invoice_prefix": COMPANIES[DEFAULT_COMPANY_SLUG]["invoice_prefix"],
     "proforma_prefix": COMPANIES[DEFAULT_COMPANY_SLUG]["proforma_prefix"],
+    "credit_note_prefix": COMPANIES[DEFAULT_COMPANY_SLUG]["credit_note_prefix"],
     "vat_rate": COMPANIES[DEFAULT_COMPANY_SLUG]["vat_rate"],
     "default_payment_method": f"TRANSFERENCIA {COMPANIES[DEFAULT_COMPANY_SLUG]['bank_transfer']}",
 }
@@ -125,6 +128,7 @@ def current_settings() -> dict[str, Any]:
         "fiscal_year": company["fiscal_year"],
         "invoice_prefix": company["invoice_prefix"],
         "proforma_prefix": company["proforma_prefix"],
+        "credit_note_prefix": company["credit_note_prefix"],
         "vat_rate": company["vat_rate"],
         "default_payment_method": f"TRANSFERENCIA {company['bank_transfer']}",
     }
@@ -150,14 +154,6 @@ class InvoiceItemIn(BaseModel):
     @classmethod
     def clean_text(cls, value):
         return "" if value is None else str(value).strip()
-
-    @field_validator("quantity")
-    @classmethod
-    def non_negative_number(cls, value):
-        if float(value or 0) < 0:
-            raise ValueError("Debe ser un valor positivo.")
-        return value
-
 
 class ClientSnapshot(BaseModel):
     id: Optional[int] = None
@@ -255,6 +251,22 @@ class InvoiceIn(BaseModel):
         if round(value, 4) not in {0, 0.19}:
             raise ValueError("Retencion no valida.")
         return round(value, 4)
+
+    @model_validator(mode="after")
+    def valid_item_quantities(self):
+        is_credit_note = self.invoice_type == "credit_note"
+        if is_credit_note and current_company_slug() != DEFAULT_COMPANY_SLUG:
+            raise ValueError("Las facturas de abono solo estan disponibles en Fer Consulting.")
+        for item in self.items:
+            quantity = float(item.quantity or 0)
+            has_content = bool(item.description.strip() or quantity or float(item.unit_price or 0))
+            if is_credit_note:
+                if has_content and quantity == 0:
+                    raise ValueError("Cada linea de una factura de abono debe tener cantidad.")
+                item.quantity = -abs(quantity) if quantity else 0
+            elif quantity < 0:
+                raise ValueError("La cantidad solo puede ser negativa en una factura de abono.")
+        return self
 
 
 class LoginIn(BaseModel):
@@ -368,6 +380,8 @@ class InvoiceCounterIn(BaseModel):
     prefix: str = "FAC-"
     next_sequence: int = Field(ge=1)
     s_next_sequence: Optional[int] = Field(default=None, ge=1)
+    credit_note_prefix: Optional[str] = None
+    credit_note_next_sequence: Optional[int] = Field(default=None, ge=1)
 
 
 class InvoiceUpdateIn(InvoiceIn):
@@ -392,7 +406,7 @@ def money(value: float) -> float:
     return round(float(value or 0), 2)
 
 
-VALID_INVOICE_TYPES = {"invoice", "proforma"}
+VALID_INVOICE_TYPES = {"invoice", "proforma", "credit_note"}
 VALID_STATUSES = {"proforma", "pendiente_envio", "enviada", "pagada"}
 
 
@@ -592,6 +606,14 @@ def next_proforma_preview() -> dict[str, Any]:
     return require_supabase().preview_proforma_number(fiscal_year)
 
 
+def next_credit_note_preview() -> dict[str, Any]:
+    if current_company_slug() != DEFAULT_COMPANY_SLUG:
+        return {}
+    settings = current_settings()
+    fiscal_year = int(settings.get("fiscal_year", date.today().year))
+    return require_supabase().preview_credit_note_number(fiscal_year)
+
+
 def load_invoices_safe() -> list[dict[str, Any]]:
     return require_supabase().list_invoices()
 
@@ -599,8 +621,10 @@ def load_invoices_safe() -> list[dict[str, Any]]:
 def calculate_invoice(payload: InvoiceIn) -> dict[str, Any]:
     cleaned_items = []
     subtotal = 0.0
+    is_credit_note = clean_invoice_type(payload.invoice_type) == "credit_note"
     for i, item in enumerate(payload.items, start=1):
-        quantity = max(float(item.quantity or 0), 0)
+        raw_quantity = float(item.quantity or 0)
+        quantity = -abs(raw_quantity) if is_credit_note else max(raw_quantity, 0)
         unit_price = max(float(item.unit_price or 0), 0)
         discount_rate = min(max(float(item.discount_rate or 0), 0), 1)
         description = item.description.strip()
@@ -680,6 +704,17 @@ class SupabaseStore:
                 detail="Falta ejecutar supabase/migration_lasheras_dual_numbering.sql para activar las dos series.",
             ) from exc
 
+    def ensure_credit_note_numbering_ready(self) -> None:
+        if current_company_slug() != DEFAULT_COMPANY_SLUG:
+            return
+        try:
+            self.client().table("credit_note_counters").select("year").limit(1).execute()
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Falta ejecutar supabase/migration_fer_credit_notes.sql para activar las facturas de abono.",
+            ) from exc
+
     def reserve_invoice_number(self, fiscal_year: int) -> dict[str, Any]:
         self.ensure_lasheras_dual_numbering_ready()
         prefix = current_settings().get("invoice_prefix", "FAC-")
@@ -709,6 +744,18 @@ class SupabaseStore:
             raise HTTPException(status_code=500, detail="Falta ejecutar el SQL actualizado de Supabase para activar proformas.") from exc
         data = result.data[0] if isinstance(result.data, list) else result.data
         return {"sequence": int(data["sequence"]), "invoice_number": data["invoice_number"], "prefix": prefix, "fiscal_year": fiscal_year}
+
+    def reserve_credit_note_number(self, fiscal_year: int) -> dict[str, Any]:
+        prefix = current_settings().get("credit_note_prefix", "AB-")
+        try:
+            result = self.client().rpc("reserve_credit_note_number", {"p_year": fiscal_year, "p_prefix": prefix}).execute()
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Falta ejecutar supabase/migration_fer_credit_notes.sql para activar las facturas de abono.",
+            ) from exc
+        data = result.data[0] if isinstance(result.data, list) else result.data
+        return {"sequence": int(data["sequence"]), "invoice_number": data["invoice_number"]}
 
     def preview_invoice_number(self, fiscal_year: int) -> dict[str, Any]:
         prefix = current_settings().get("invoice_prefix", "FAC-")
@@ -759,6 +806,21 @@ class SupabaseStore:
             "proforma_number": f"{prefix}{fiscal_year}.{sequence}",
         }
 
+    def preview_credit_note_number(self, fiscal_year: int) -> dict[str, Any]:
+        prefix = current_settings().get("credit_note_prefix", "AB-")
+        try:
+            result = self.client().table("credit_note_counters").select("next_sequence,prefix").eq("year", fiscal_year).limit(1).execute()
+            row = (result.data or [{}])[0]
+            sequence = int(row.get("next_sequence") or 1)
+            prefix = row.get("prefix") or prefix
+        except Exception:
+            sequence = 1
+        return {
+            "credit_note_prefix": prefix,
+            "credit_note_sequence": sequence,
+            "credit_note_number": f"{prefix}{fiscal_year}.{sequence}",
+        }
+
     def set_invoice_counter(self, payload: InvoiceCounterIn) -> dict[str, Any]:
         prefix = "" if current_company_slug() == "fincas-lasheras-blanco" else payload.prefix
         row = {
@@ -773,6 +835,27 @@ class SupabaseStore:
             "prefix": prefix,
             "sequence": payload.next_sequence,
             "invoice_number": str(payload.next_sequence) if current_company_slug() == "fincas-lasheras-blanco" else f"{prefix}{payload.fiscal_year}.{payload.next_sequence}",
+        }
+
+    def set_credit_note_counter(self, fiscal_year: int, prefix: str, next_sequence: int) -> dict[str, Any]:
+        prefix = prefix.strip() or "AB-"
+        row = {
+            "year": fiscal_year,
+            "prefix": prefix,
+            "next_sequence": next_sequence,
+            "updated_at": datetime.utcnow().isoformat() + "Z",
+        }
+        try:
+            self.client().table("credit_note_counters").upsert(row, on_conflict="year").execute()
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Falta ejecutar supabase/migration_fer_credit_notes.sql para configurar la numeracion de abonos.",
+            ) from exc
+        return {
+            "credit_note_prefix": prefix,
+            "credit_note_sequence": next_sequence,
+            "credit_note_number": f"{prefix}{fiscal_year}.{next_sequence}",
         }
 
 
@@ -1102,7 +1185,7 @@ def bootstrap(user: dict[str, Any] = Depends(require_roles("admin", "gestor", "l
     return {
         "company": current_company(),
         "company_slug": current_company_slug(),
-        "settings": {**settings, **next_invoice_preview(), **next_proforma_preview()},
+        "settings": {**settings, **next_invoice_preview(), **next_proforma_preview(), **next_credit_note_preview()},
         "clients": load_clients(),
         "services": load_services(),
         "client_prices": load_client_prices(),
@@ -1167,6 +1250,8 @@ def create_invoice(payload: InvoiceIn, request: Request, user: dict[str, Any] = 
     invoice_series = clean_invoice_series(payload.invoice_series, invoice_type)
     if invoice_type == "proforma":
         reserved = store.reserve_proforma_number(payload.fiscal_year)
+    elif invoice_type == "credit_note":
+        reserved = store.reserve_credit_note_number(payload.fiscal_year)
     elif invoice_series == "s":
         reserved = store.reserve_lasheras_s_invoice_number(payload.fiscal_year)
     else:
@@ -1208,7 +1293,13 @@ def create_invoice(payload: InvoiceIn, request: Request, user: dict[str, Any] = 
     store.update_client_defaults(payload.client.id, payload.payment_method, payload.delivery_method)
     update_client_price_history(payload.client, calculations["items"])
     audit_log("create", user, request, "invoice", saved.get("id"), {"invoice_number": saved.get("invoice_number")})
-    return {"invoice": saved, "next": next_invoice_preview(), "proforma_next": next_proforma_preview(), "storage": storage_name()}
+    return {
+        "invoice": saved,
+        "next": next_invoice_preview(),
+        "proforma_next": next_proforma_preview(),
+        "credit_note_next": next_credit_note_preview(),
+        "storage": storage_name(),
+    }
 
 
 @app.get("/api/invoices")
@@ -1296,7 +1387,7 @@ def config(user: dict[str, Any] = Depends(require_roles("admin", "gestor", "lect
         "client_prices": load_client_prices(),
         "users": [public_user(user) for user in load_users()] if user.get("role") == "admin" else [],
         "invoices": load_invoices_safe(),
-        "settings": {**settings, **next_invoice_preview(), **next_proforma_preview()},
+        "settings": {**settings, **next_invoice_preview(), **next_proforma_preview(), **next_credit_note_preview()},
     }
 
 
@@ -1309,15 +1400,27 @@ def update_invoice_counter(payload: InvoiceCounterIn, request: Request, user: di
         prefix=prefix,
         next_sequence=payload.next_sequence,
         s_next_sequence=payload.s_next_sequence,
+        credit_note_prefix=payload.credit_note_prefix,
+        credit_note_next_sequence=payload.credit_note_next_sequence,
     )
     if is_lasheras and counter.s_next_sequence is None:
         raise HTTPException(status_code=400, detail="Indica el siguiente numero de la serie S-.")
+    if not is_lasheras and ((counter.credit_note_prefix is None) != (counter.credit_note_next_sequence is None)):
+        raise HTTPException(status_code=400, detail="Indica el prefijo y el siguiente numero de los abonos.")
     store = active_store()
     if is_lasheras:
         store.ensure_lasheras_dual_numbering_ready()
+    elif counter.credit_note_prefix is not None and counter.credit_note_next_sequence is not None:
+        store.ensure_credit_note_numbering_ready()
     updated = store.set_invoice_counter(counter)
     if is_lasheras:
         updated.update(store.set_lasheras_s_invoice_counter(counter.fiscal_year, counter.s_next_sequence))
+    elif counter.credit_note_prefix is not None and counter.credit_note_next_sequence is not None:
+        updated.update(store.set_credit_note_counter(
+            counter.fiscal_year,
+            counter.credit_note_prefix,
+            counter.credit_note_next_sequence,
+        ))
     audit_log("update", user, request, "invoice_counter", payload.fiscal_year, updated)
     return {"settings": {**current_settings(), **updated}, "storage": storage_name()}
 

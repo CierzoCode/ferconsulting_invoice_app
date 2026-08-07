@@ -79,6 +79,7 @@
             <select id="invoiceTypeInput">
               <option value="invoice">Factura</option>
               <option value="proforma">Proforma</option>
+              {% if company_slug == 'fer-consulting' %}<option value="credit_note">Factura de abono</option>{% endif %}
             </select>
             {% if company_slug == 'fincas-lasheras-blanco' %}
             <label>Serie:</label>
@@ -208,6 +209,9 @@
           <label>Prefijo<input id="counterPrefixEdit" required /></label>
           <label>Siguiente numero<input id="counterSequenceEdit" type="number" min="1" step="1" required /></label>
           <output class="counter-preview" id="counterPreview">-</output>
+          <label>Prefijo abonos<input id="creditNotePrefixEdit" required /></label>
+          <label>Siguiente numero abonos<input id="creditNoteSequenceEdit" type="number" min="1" step="1" required /></label>
+          <output class="counter-preview" id="creditNoteCounterPreview">-</output>
           {% endif %}
           <div class="form-actions"><button class="btn primary" type="submit">Guardar numeracion</button></div>
         </form>

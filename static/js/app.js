@@ -1,5 +1,6 @@
 const companySlug = window.APP_COMPANY || 'fer-consulting';
 const isLasheras = companySlug === 'fincas-lasheras-blanco';
+const isFerConsulting = companySlug === 'fer-consulting';
 const sessionUserKey = `invoice_user_${companySlug}`;
 
 const state = {
@@ -61,6 +62,16 @@ function escapeHtml(text) {
 
 function normalize(text) {
   return (text || '').toString().trim().toLocaleLowerCase('es-ES');
+}
+
+function invoiceTypeLabel(type) {
+  if (type === 'proforma') return 'Proforma';
+  if (type === 'credit_note') return 'Factura de abono';
+  return 'Factura';
+}
+
+function isCreditNoteSelected() {
+  return isFerConsulting && qs('#invoiceTypeInput')?.value === 'credit_note';
 }
 
 function serviceByName(name) {
@@ -498,6 +509,7 @@ function restoreInvoiceDraft() {
       row.querySelector('.price-input').value = item.price || '';
       row.querySelector('.discount-input').value = item.discount || '';
     });
+    applyQuantityMode();
     selectClientByInput();
     qs('#paymentMethodInput').value = draft.payment_method || state.settings.default_payment_method || qs('#paymentMethodInput').value;
     qs('#deliveryMethodInput').value = draft.delivery_method || qs('#deliveryMethodInput').value;
@@ -601,8 +613,9 @@ function openAutocomplete(input, kind) {
 
 function createRow(index) {
   const tr = document.createElement('tr');
+  const quantityLimit = isCreditNoteSelected() ? 'max="0"' : 'min="0"';
   tr.innerHTML = `
-    <td><input class="qty-input" type="number" min="0" step="0.01" inputmode="decimal" aria-label="Cantidad linea ${index}"></td>
+    <td><input class="qty-input" type="number" ${quantityLimit} step="0.01" inputmode="decimal" aria-label="Cantidad linea ${index}"></td>
     <td><input class="service-input combo-input" autocomplete="off" aria-label="Servicio linea ${index}"></td>
     <td><span class="readonly-cell unit-cell"></span></td>
     <td><input class="price-input" type="number" min="0" step="0.0001" inputmode="decimal" aria-label="Precio linea ${index}"></td>
@@ -639,6 +652,10 @@ function onTableInput(event) {
   if (event.target.classList.contains('discount-input') && Number(event.target.value || 0) === 0) {
     event.target.value = '';
   }
+  if (event.type === 'change' && event.target.classList.contains('qty-input') && isCreditNoteSelected()) {
+    const quantity = Number(event.target.value || 0);
+    if (quantity) event.target.value = String(-Math.abs(quantity));
+  }
   const serviceInput = row.querySelector('.service-input');
   const service = serviceByName(serviceInput.value);
   if (event.target.classList.contains('service-input')) {
@@ -651,18 +668,35 @@ function onTableInput(event) {
   calculateTotals();
 }
 
+function applyQuantityMode(recalculate = true) {
+  const isCreditNote = isCreditNoteSelected();
+  document.querySelectorAll('#lineItems .qty-input').forEach(input => {
+    if (isCreditNote) {
+      input.removeAttribute('min');
+      input.max = '0';
+    } else {
+      input.removeAttribute('max');
+      input.min = '0';
+    }
+    const quantity = Number(input.value || 0);
+    if (quantity) input.value = String(isCreditNote ? -Math.abs(quantity) : Math.abs(quantity));
+  });
+  if (recalculate) calculateTotals();
+}
+
 function calculateTotals() {
   let subtotal = 0;
   let lines = 0;
   document.querySelectorAll('#lineItems tr').forEach(row => {
-    const qty = Number(row.querySelector('.qty-input').value || 0);
+    const rawQty = Number(row.querySelector('.qty-input').value || 0);
+    const qty = isCreditNoteSelected() ? -Math.abs(rawQty) : rawQty;
     const price = Number(row.querySelector('.price-input').value || 0);
     const discountPct = Number(row.querySelector('.discount-input').value || 0);
     const serviceName = row.querySelector('.service-input').value.trim();
-    const amount = qty > 0 && serviceName ? qty * price * (1 - Math.min(Math.max(discountPct, 0), 100) / 100) : 0;
+    const amount = qty !== 0 && serviceName ? qty * price * (1 - Math.min(Math.max(discountPct, 0), 100) / 100) : 0;
     row.querySelector('.amount-cell').textContent = amount ? fmtMoney.format(amount) : '-';
     subtotal += amount;
-    if (qty > 0 && serviceName) lines += 1;
+    if (qty !== 0 && serviceName) lines += 1;
   });
   const vatRate = Number(qs('#vatRateInput').value || state.settings.vat_rate || 0.21);
   const vat = subtotal * vatRate;
@@ -687,7 +721,7 @@ function updatePrintTexts() {
   const delivery = qs('#deliveryMethodInput').value === 'postal' ? 'Correo postal' : 'Email';
   qs('#paymentMethodText').textContent = payment;
   qs('#deliveryMethodText').textContent = delivery;
-  qs('.invoice-meta .title').textContent = qs('#invoiceTypeInput').value === 'proforma' ? 'Proforma' : 'Factura';
+  qs('.invoice-meta .title').textContent = invoiceTypeLabel(qs('#invoiceTypeInput').value);
 }
 
 function syncNotesPrintState() {
@@ -722,7 +756,8 @@ function collectPayload(status = 'pendiente_envio') {
   document.querySelectorAll('#lineItems tr').forEach(row => {
     const serviceName = row.querySelector('.service-input').value.trim();
     const service = serviceByName(serviceName);
-    const quantity = Number(row.querySelector('.qty-input').value || 0);
+    const rawQuantity = Number(row.querySelector('.qty-input').value || 0);
+    const quantity = isCreditNoteSelected() && rawQuantity ? -Math.abs(rawQuantity) : rawQuantity;
     const unit_price = Number(row.querySelector('.price-input').value || 0);
     const discountPct = Number(row.querySelector('.discount-input').value || 0);
     if (serviceName || quantity || unit_price) {
@@ -764,6 +799,9 @@ async function registerInvoice() {
   if (!payload.client?.name) return toast('Selecciona un cliente antes de registrar.');
   if (payload.delivery_method === 'email' && !payload.client.email) return toast('Este cliente no tiene email. Anadelo en Configuracion > Clientes o usa correo postal.');
   if (!payload.items.length) return toast('Anade al menos una linea de factura.');
+  if (payload.invoice_type === 'credit_note' && payload.items.some(item => item.quantity >= 0)) {
+    return toast('Indica una cantidad en cada linea del abono. Se guardara automaticamente en negativo.');
+  }
   const btn = qs('#registerBtn');
   btn.disabled = true;
   try {
@@ -772,7 +810,7 @@ async function registerInvoice() {
     const data = await api(path, { method, body: JSON.stringify(payload) });
     const invoice = data.invoice;
     rememberClientPrices(payload);
-    toast(`${invoice.invoice_type === 'proforma' ? 'Proforma' : 'Factura'} ${invoice.invoice_number} ${state.editingInvoiceId ? 'actualizada' : 'registrada'}.`);
+    toast(`${invoiceTypeLabel(invoice.invoice_type)} ${invoice.invoice_number} ${state.editingInvoiceId ? 'actualizada' : 'registrada'}.`);
     if (data.next) {
       state.settings.sequence = data.next.sequence;
       state.settings.invoice_number = data.next.invoice_number;
@@ -786,6 +824,11 @@ async function registerInvoice() {
       state.settings.proforma_sequence = data.proforma_next.proforma_sequence;
       state.settings.proforma_number = data.proforma_next.proforma_number;
       state.settings.proforma_prefix = data.proforma_next.proforma_prefix || state.settings.proforma_prefix;
+    }
+    if (data.credit_note_next) {
+      state.settings.credit_note_sequence = data.credit_note_next.credit_note_sequence;
+      state.settings.credit_note_number = data.credit_note_next.credit_note_number;
+      state.settings.credit_note_prefix = data.credit_note_next.credit_note_prefix || state.settings.credit_note_prefix;
     }
     updateInvoiceNumberDisplay();
     fillCounterForm();
@@ -808,6 +851,7 @@ function clearForm(showToast = true) {
   qs('#clientInput').value = '';
   qs('#notesInput').value = '';
   qs('#invoiceTypeInput').value = 'invoice';
+  applyQuantityMode(false);
   if (qs('#invoiceSeriesInput')) {
     qs('#invoiceSeriesInput').value = 'numeric';
     qs('#invoiceSeriesInput').disabled = false;
@@ -872,6 +916,7 @@ async function loadInvoiceIntoForm(invoiceId) {
     row.querySelector('.price-input').value = item.unit_price || '';
     row.querySelector('.discount-input').value = formatDiscountInputValue(item.discount_rate);
   });
+  applyQuantityMode(false);
   selectClientByInput();
   updatePrintTexts();
   calculateTotals();
@@ -902,7 +947,7 @@ async function loadConfig() {
     state.clientPrices = data.client_prices || [];
     state.users = data.users || [];
     state.invoices = data.invoices || [];
-    state.settings = data.settings || state.settings;
+    state.settings = { ...state.settings, ...(data.settings || {}) };
     fillDataLists();
     fillCounterForm();
     renderClientsTable();
@@ -981,11 +1026,11 @@ function renderUsersTable() {
 
 function renderInvoicesTable() {
   const statusOptions = ['proforma', 'pendiente_envio', 'enviada', 'pagada'];
-  const rows = state.invoices.filter(inv => rowMatchesTerms(inv, tableSearchTerms('invoices'), ['invoice_number', row => row.invoice_type === 'proforma' ? 'Proforma' : 'Factura', 'client_name', 'payment_method', 'delivery_method', 'status', 'total']));
+  const rows = state.invoices.filter(inv => rowMatchesTerms(inv, tableSearchTerms('invoices'), ['invoice_number', row => invoiceTypeLabel(row.invoice_type), 'client_name', 'payment_method', 'delivery_method', 'status', 'total']));
   qs('#invoicesTable').innerHTML = rows.length ? rows.map(inv => {
     const status = inv.status || (inv.invoice_type === 'proforma' ? 'proforma' : 'pendiente_envio');
     const options = statusOptions.map(opt => `<option value="${opt}" ${opt === status ? 'selected' : ''}>${opt}</option>`).join('');
-    return `<tr><td>${escapeHtml(inv.invoice_number)}</td><td>${escapeHtml(inv.invoice_type === 'proforma' ? 'Proforma' : 'Factura')}</td><td>${escapeHtml(inv.client_name)}</td><td>${escapeHtml(inv.payment_method)}</td><td>${escapeHtml(inv.delivery_method || '')}</td><td><select class="status-select" data-status-invoice="${escapeHtml(inv.id)}">${options}</select></td><td>${fmtMoney.format(Number(inv.total || 0))}</td><td><button class="mini-btn" data-edit-invoice="${escapeHtml(inv.id)}" type="button">Editar</button><button class="mini-btn danger" data-delete-invoice="${escapeHtml(inv.id)}" type="button">Borrar</button></td></tr>`;
+    return `<tr><td>${escapeHtml(inv.invoice_number)}</td><td>${escapeHtml(invoiceTypeLabel(inv.invoice_type))}</td><td>${escapeHtml(inv.client_name)}</td><td>${escapeHtml(inv.payment_method)}</td><td>${escapeHtml(inv.delivery_method || '')}</td><td><select class="status-select" data-status-invoice="${escapeHtml(inv.id)}">${options}</select></td><td>${fmtMoney.format(Number(inv.total || 0))}</td><td><button class="mini-btn" data-edit-invoice="${escapeHtml(inv.id)}" type="button">Editar</button><button class="mini-btn danger" data-delete-invoice="${escapeHtml(inv.id)}" type="button">Borrar</button></td></tr>`;
   }).join('') : emptyTableRow(8, 'Sin facturas que coincidan con la busqueda.');
 }
 
@@ -1092,7 +1137,7 @@ function invoiceDisplayParts(invoice) {
   }
   const prefix = invoice?.invoice_type === 'proforma'
     ? (state.settings.proforma_prefix || 'PRO-')
-    : invoicePrefixFromSettings();
+    : (invoice?.invoice_type === 'credit_note' ? (state.settings.credit_note_prefix || 'AB-') : invoicePrefixFromSettings());
   const year = Number(invoice?.fiscal_year || invoiceYearFromSettings());
   const sequence = Number(invoice?.sequence || 1);
   return { prefixText: invoiceNumber || `${prefix}${year}.`, sequence };
@@ -1152,13 +1197,16 @@ function updateInvoiceNumberDisplay() {
     return;
   }
   const isProforma = qs('#invoiceTypeInput')?.value === 'proforma';
+  const isCreditNote = qs('#invoiceTypeInput')?.value === 'credit_note';
   const seriesInput = qs('#invoiceSeriesInput');
   if (seriesInput) seriesInput.disabled = isProforma;
   const isS = isLasheras && !isProforma && seriesInput?.value === 's';
   const sequence = isProforma
     ? Number(state.settings.proforma_sequence || 1)
-    : (isS ? Number(state.settings.s_sequence || 1) : invoiceSequenceFromSettings());
-  const prefix = isProforma ? (state.settings.proforma_prefix || 'PRO-') : (isS ? 'S-' : invoicePrefixFromSettings());
+    : (isCreditNote ? Number(state.settings.credit_note_sequence || 1) : (isS ? Number(state.settings.s_sequence || 1) : invoiceSequenceFromSettings()));
+  const prefix = isProforma
+    ? (state.settings.proforma_prefix || 'PRO-')
+    : (isCreditNote ? (state.settings.credit_note_prefix || 'AB-') : (isS ? 'S-' : invoicePrefixFromSettings()));
   qs('#sequenceInput').value = sequence;
   qs('#sequencePrint').textContent = qs('#sequenceInput').value;
   qs('#invoicePrefixText').textContent = isLasheras && !isProforma ? prefix : `${prefix}${invoiceYearFromSettings()}.`;
@@ -1173,6 +1221,9 @@ function updateCounterPreview() {
   if (preview) preview.value = isLasheras ? String(sequence) : `${prefix}${year}.${sequence}`;
   const sSequence = Number(qs('#sCounterSequenceEdit')?.value || state.settings.s_sequence || 1);
   if (qs('#sCounterPreview')) qs('#sCounterPreview').value = `S-${sSequence}`;
+  const creditNotePrefix = qs('#creditNotePrefixEdit')?.value ?? state.settings.credit_note_prefix ?? 'AB-';
+  const creditNoteSequence = Number(qs('#creditNoteSequenceEdit')?.value || state.settings.credit_note_sequence || 1);
+  if (qs('#creditNoteCounterPreview')) qs('#creditNoteCounterPreview').value = `${creditNotePrefix}${year}.${creditNoteSequence}`;
 }
 
 function fillCounterForm() {
@@ -1181,6 +1232,8 @@ function fillCounterForm() {
   qs('#counterPrefixEdit').value = invoicePrefixFromSettings();
   qs('#counterSequenceEdit').value = invoiceSequenceFromSettings();
   if (qs('#sCounterSequenceEdit')) qs('#sCounterSequenceEdit').value = Number(state.settings.s_sequence || 1);
+  if (qs('#creditNotePrefixEdit')) qs('#creditNotePrefixEdit').value = state.settings.credit_note_prefix || 'AB-';
+  if (qs('#creditNoteSequenceEdit')) qs('#creditNoteSequenceEdit').value = Number(state.settings.credit_note_sequence || 1);
   updateCounterPreview();
 }
 
@@ -1192,12 +1245,15 @@ async function saveInvoiceCounter(event) {
       prefix: isLasheras ? '' : (qs('#counterPrefixEdit').value.trim() || 'FAC-'),
       next_sequence: Number(qs('#counterSequenceEdit').value),
       s_next_sequence: qs('#sCounterSequenceEdit') ? Number(qs('#sCounterSequenceEdit').value) : null,
+      credit_note_prefix: qs('#creditNotePrefixEdit') ? (qs('#creditNotePrefixEdit').value.trim() || 'AB-') : null,
+      credit_note_next_sequence: qs('#creditNoteSequenceEdit') ? Number(qs('#creditNoteSequenceEdit').value) : null,
     };
     const data = await api('/api/config/invoice-counter', { method: 'PUT', body: JSON.stringify(payload) });
-    state.settings = data.settings || state.settings;
+    state.settings = { ...state.settings, ...(data.settings || {}) };
     fillCounterForm();
     updateInvoiceNumberDisplay();
-    toast(`Siguiente factura: ${state.settings.invoice_number}.`);
+    const creditNoteInfo = state.settings.credit_note_number ? ` Siguiente abono: ${state.settings.credit_note_number}.` : '';
+    toast(`Siguiente factura: ${state.settings.invoice_number}.${creditNoteInfo}`);
   } catch (err) {
     toast(err.message || 'No se ha podido guardar el contador.');
   }
@@ -1520,7 +1576,10 @@ async function init() {
   qs('#paymentMethodInput').addEventListener('change', updatePrintTexts);
   qs('#deliveryMethodInput').addEventListener('change', updatePrintTexts);
   qs('#notesInput').addEventListener('input', syncNotesPrintState);
-  qs('#invoiceTypeInput').addEventListener('change', updateInvoiceNumberDisplay);
+  qs('#invoiceTypeInput').addEventListener('change', () => {
+    applyQuantityMode();
+    updateInvoiceNumberDisplay();
+  });
   qs('#invoiceSeriesInput')?.addEventListener('change', updateInvoiceNumberDisplay);
   qs('#vatRateInput').addEventListener('change', calculateTotals);
   qs('#withholdingInput')?.addEventListener('change', calculateTotals);
@@ -1535,7 +1594,7 @@ async function init() {
   qs('#serviceForm').addEventListener('submit', saveService);
   qs('#userForm').addEventListener('submit', saveUser);
   qs('#invoiceCounterForm').addEventListener('submit', saveInvoiceCounter);
-  ['#counterYearEdit', '#counterPrefixEdit', '#counterSequenceEdit', '#sCounterSequenceEdit'].forEach(id => qs(id)?.addEventListener('input', updateCounterPreview));
+  ['#counterYearEdit', '#counterPrefixEdit', '#counterSequenceEdit', '#sCounterSequenceEdit', '#creditNotePrefixEdit', '#creditNoteSequenceEdit'].forEach(id => qs(id)?.addEventListener('input', updateCounterPreview));
   qs('#newClientBtn').addEventListener('click', clearClientForm);
   qs('#newServiceBtn').addEventListener('click', clearServiceForm);
   qs('#newUserBtn').addEventListener('click', clearUserForm);
