@@ -17,6 +17,18 @@ const state = {
     users: '',
     invoices: '',
   },
+  kpiFilters: {
+    from: '',
+    to: '',
+    type: 'all',
+    status: 'all',
+    client: 'all',
+    payment: 'all',
+    delivery: 'all',
+    search: '',
+  },
+  invoicesLoaded: false,
+  invoiceHistoryLoaded: false,
   rows: 10,
   editingInvoiceId: null,
   editingInvoiceStatus: null,
@@ -414,15 +426,18 @@ async function api(path, options = {}) {
 }
 
 function setView(name) {
-  const view = name === 'config' ? 'config' : 'invoice';
+  const view = ['config', 'kpis'].includes(name) ? name : 'invoice';
   sessionStorage.setItem(viewKey, view);
   qs('#invoiceView').classList.toggle('active', view === 'invoice');
   qs('#configView').classList.toggle('active', view === 'config');
+  qs('#kpiView').classList.toggle('active', view === 'kpis');
   qs('#printBtn').style.display = view === 'invoice' ? '' : 'none';
   qs('#registerBtn').style.display = view === 'invoice' ? '' : 'none';
   qs('#invoiceViewBtn').classList.toggle('active', view === 'invoice');
   qs('#configViewBtn').classList.toggle('active', view === 'config');
+  qs('#kpiViewBtn').classList.toggle('active', view === 'kpis');
   if (view === 'config') loadConfig();
+  if (view === 'kpis') loadKpis();
 }
 
 function invoiceDraftRows() {
@@ -929,7 +944,16 @@ async function loadInvoiceIntoForm(invoiceId) {
 async function loadLastInvoices() {
   try {
     const invoices = await api('/api/invoices');
-    state.invoices = invoices;
+    if (state.invoiceHistoryLoaded) {
+      invoices.forEach(invoice => upsertStateRow('invoices', invoice));
+    } else {
+      state.invoices = invoices;
+    }
+    state.invoicesLoaded = true;
+    if (qs('#kpiView')?.classList.contains('active')) {
+      renderKpiFilters();
+      renderKpiDashboard();
+    }
     const box = qs('#lastInvoices');
     if (!Array.isArray(invoices) || !invoices.length) {
       box.textContent = 'Sin registros todavia.';
@@ -947,6 +971,8 @@ async function loadConfig() {
     state.clientPrices = data.client_prices || [];
     state.users = data.users || [];
     state.invoices = data.invoices || [];
+    state.invoicesLoaded = true;
+    state.invoiceHistoryLoaded = false;
     state.settings = { ...state.settings, ...(data.settings || {}) };
     fillDataLists();
     fillCounterForm();
@@ -1032,6 +1058,233 @@ function renderInvoicesTable() {
     const options = statusOptions.map(opt => `<option value="${opt}" ${opt === status ? 'selected' : ''}>${opt}</option>`).join('');
     return `<tr><td>${escapeHtml(inv.invoice_number)}</td><td>${escapeHtml(invoiceTypeLabel(inv.invoice_type))}</td><td>${escapeHtml(inv.client_name)}</td><td>${escapeHtml(inv.payment_method)}</td><td>${escapeHtml(inv.delivery_method || '')}</td><td><select class="status-select" data-status-invoice="${escapeHtml(inv.id)}">${options}</select></td><td>${fmtMoney.format(Number(inv.total || 0))}</td><td><button class="mini-btn" data-edit-invoice="${escapeHtml(inv.id)}" type="button">Editar</button><button class="mini-btn danger" data-delete-invoice="${escapeHtml(inv.id)}" type="button">Borrar</button></td></tr>`;
   }).join('') : emptyTableRow(8, 'Sin facturas que coincidan con la busqueda.');
+}
+
+function numericValue(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  const normalized = cleanString(value).replace(/\s/g, '').replace(/\.(?=\d{3}(?:,|$))/g, '').replace(',', '.').replace(/[^\d.-]/g, '');
+  const number = Number(normalized);
+  return Number.isFinite(number) ? number : 0;
+}
+
+function invoiceDateIso(invoice) {
+  const raw = cleanString(invoice.invoice_date || invoice.created_at);
+  if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+  const european = raw.match(/^(\d{2})[\\/-](\d{2})[\\/-](\d{4})/);
+  if (european) return `${european[3]}-${european[2]}-${european[1]}`;
+  const parsed = raw ? new Date(raw) : null;
+  return parsed && !Number.isNaN(parsed.getTime()) ? parsed.toISOString().slice(0, 10) : '';
+}
+
+function invoiceDateLabel(invoice) {
+  const iso = invoiceDateIso(invoice);
+  return iso ? fmtDate.format(new Date(`${iso}T12:00:00`)) : '-';
+}
+
+function kpiStatusKey(invoice) {
+  return cleanString(invoice.status) || (invoice.invoice_type === 'proforma' ? 'proforma' : 'pendiente_envio');
+}
+
+function kpiStatusLabel(status) {
+  return {
+    proforma: 'Proforma',
+    pendiente_envio: 'Pendiente de envio',
+    enviada: 'Enviada',
+    pagada: 'Pagada',
+  }[status] || status || 'Sin estado';
+}
+
+function kpiPaymentLabel(value) {
+  const payment = cleanString(value);
+  if (!payment) return 'Sin indicar';
+  return payment.toLocaleLowerCase('es-ES').startsWith('transferencia') ? 'Transferencia' : payment;
+}
+
+function kpiDeliveryLabel(value) {
+  return value === 'postal' ? 'Correo postal' : value === 'email' ? 'Email' : cleanString(value) || 'Sin indicar';
+}
+
+function kpiAmount(invoice) {
+  if (invoice.total != null) return numericValue(invoice.total);
+  return numericValue(invoice.subtotal) + numericValue(invoice.vat_amount) - numericValue(invoice.withholding_amount);
+}
+
+function kpiFinancialRows(rows) {
+  return rows.filter(invoice => invoice.invoice_type !== 'proforma');
+}
+
+function kpiFilterRows() {
+  const filters = state.kpiFilters;
+  return state.invoices.filter(invoice => {
+    const date = invoiceDateIso(invoice);
+    const type = invoice.invoice_type || 'invoice';
+    const status = kpiStatusKey(invoice);
+    const payment = cleanString(invoice.payment_method);
+    const delivery = cleanString(invoice.delivery_method);
+    if (filters.from && (!date || date < filters.from)) return false;
+    if (filters.to && (!date || date > filters.to)) return false;
+    if (filters.type !== 'all' && type !== filters.type) return false;
+    if (filters.status !== 'all' && status !== filters.status) return false;
+    if (filters.client !== 'all' && cleanString(invoice.client_name) !== filters.client) return false;
+    if (filters.payment !== 'all' && payment !== filters.payment) return false;
+    if (filters.delivery !== 'all' && delivery !== filters.delivery) return false;
+    if (filters.search) {
+      const haystack = normalize([
+        invoice.invoice_number,
+        invoiceTypeLabel(type),
+        invoice.client_name,
+        invoice.payment_method,
+        invoice.delivery_method,
+        kpiStatusLabel(status),
+        invoice.notes,
+        invoice.total,
+      ].join(' '));
+      if (!haystack.includes(normalize(filters.search))) return false;
+    }
+    return true;
+  }).sort((a, b) => invoiceDateIso(b).localeCompare(invoiceDateIso(a)) || cleanString(b.invoice_number).localeCompare(cleanString(a.invoice_number), 'es'));
+}
+
+function kpiOptionMarkup(values, selected, allValue, allLabel, labeler = value => value) {
+  const options = [`<option value="${escapeHtml(allValue)}">${escapeHtml(allLabel)}</option>`];
+  values.forEach(value => {
+    options.push(`<option value="${escapeHtml(value)}" ${value === selected ? 'selected' : ''}>${escapeHtml(labeler(value))}</option>`);
+  });
+  return options.join('');
+}
+
+function renderKpiFilters() {
+  const clients = [...new Set(state.invoices.map(invoice => cleanString(invoice.client_name)).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, 'es'));
+  const payments = [...new Set(state.invoices.map(invoice => cleanString(invoice.payment_method)).filter(Boolean))]
+    .sort((a, b) => kpiPaymentLabel(a).localeCompare(kpiPaymentLabel(b), 'es'));
+  const clientSelect = qs('#kpiClientFilter');
+  const paymentSelect = qs('#kpiPaymentFilter');
+  if (clientSelect) clientSelect.innerHTML = kpiOptionMarkup(clients, state.kpiFilters.client, 'all', 'Todos los clientes');
+  if (paymentSelect) paymentSelect.innerHTML = kpiOptionMarkup(payments, state.kpiFilters.payment, 'all', 'Todas', kpiPaymentLabel);
+  ['from', 'to', 'search'].forEach(kind => {
+    const input = qs(`#kpi${kind === 'from' ? 'From' : kind === 'to' ? 'To' : 'Search'}${kind === 'search' ? 'Filter' : 'Date'}`);
+    if (input) input.value = state.kpiFilters[kind];
+  });
+  ['type', 'status', 'client', 'payment', 'delivery'].forEach(kind => {
+    const input = qs(`#kpi${kind[0].toUpperCase()}${kind.slice(1)}Filter`);
+    if (input) input.value = state.kpiFilters[kind];
+  });
+}
+
+function renderKpiBars(targetId, entries, formatter, emptyMessage = 'No hay datos para mostrar.') {
+  const target = qs(`#${targetId}`);
+  if (!target) return;
+  if (!entries.length) {
+    target.innerHTML = `<div class="kpi-empty">${escapeHtml(emptyMessage)}</div>`;
+    return;
+  }
+  const max = Math.max(...entries.map(entry => Math.abs(entry.value)), 1);
+  target.innerHTML = entries.map(entry => {
+    const negative = entry.value < 0;
+    const width = Math.max(Math.abs(entry.value) / max * 100, 3);
+    return `<div class="kpi-bar-row"><span class="kpi-bar-label" title="${escapeHtml(entry.label)}">${escapeHtml(entry.label)}</span><span class="kpi-bar-track"><span class="kpi-bar-fill${negative ? ' negative' : ''}" style="width:${width.toFixed(1)}%"></span></span><span class="kpi-bar-value${negative ? ' kpi-negative' : ''}">${escapeHtml(formatter(entry.value))}</span></div>`;
+  }).join('');
+}
+
+function renderKpiDashboard() {
+  const rows = kpiFilterRows();
+  const financialRows = kpiFinancialRows(rows);
+  const netSales = financialRows.reduce((sum, invoice) => sum + kpiAmount(invoice), 0);
+  const paid = financialRows.filter(invoice => kpiStatusKey(invoice) === 'pagada').reduce((sum, invoice) => sum + kpiAmount(invoice), 0);
+  const pending = financialRows.filter(invoice => ['pendiente_envio', 'enviada'].includes(kpiStatusKey(invoice))).reduce((sum, invoice) => sum + kpiAmount(invoice), 0);
+  const clientCount = new Set(rows.map(invoice => cleanString(invoice.client_name)).filter(Boolean)).size;
+  const average = financialRows.length ? netSales / financialRows.length : 0;
+
+  qs('#kpiDocuments').textContent = rows.length.toLocaleString('es-ES');
+  qs('#kpiDocumentsHint').textContent = rows.length === 1 ? 'Documento seleccionado' : 'Documentos seleccionados';
+  qs('#kpiNetSales').textContent = fmtMoney.format(netSales);
+  qs('#kpiPaid').textContent = fmtMoney.format(paid);
+  qs('#kpiPending').textContent = fmtMoney.format(pending);
+  qs('#kpiAverageTicket').textContent = fmtMoney.format(average);
+  qs('#kpiClients').textContent = clientCount.toLocaleString('es-ES');
+
+  const activeFilters = [];
+  if (state.kpiFilters.from) activeFilters.push(`desde ${invoiceDateLabel({ invoice_date: state.kpiFilters.from })}`);
+  if (state.kpiFilters.to) activeFilters.push(`hasta ${invoiceDateLabel({ invoice_date: state.kpiFilters.to })}`);
+  if (state.kpiFilters.type !== 'all') activeFilters.push(invoiceTypeLabel(state.kpiFilters.type));
+  if (state.kpiFilters.status !== 'all') activeFilters.push(kpiStatusLabel(state.kpiFilters.status));
+  if (state.kpiFilters.client !== 'all') activeFilters.push(state.kpiFilters.client);
+  if (state.kpiFilters.payment !== 'all') activeFilters.push(kpiPaymentLabel(state.kpiFilters.payment));
+  if (state.kpiFilters.delivery !== 'all') activeFilters.push(kpiDeliveryLabel(state.kpiFilters.delivery));
+  if (state.kpiFilters.search) activeFilters.push(`"${state.kpiFilters.search}"`);
+  qs('#kpiFilterSummary').textContent = activeFilters.length ? `${rows.length} documentos · ${activeFilters.join(' · ')}` : 'Todos los documentos';
+
+  const monthly = new Map();
+  financialRows.forEach(invoice => {
+    const date = invoiceDateIso(invoice);
+    if (!date) return;
+    const month = date.slice(0, 7);
+    monthly.set(month, (monthly.get(month) || 0) + kpiAmount(invoice));
+  });
+  const monthlyValues = [...monthly.entries()].sort(([a], [b]) => a.localeCompare(b));
+  const monthlyEntries = monthlyValues.slice(-12).map(([month, value]) => ({
+    label: new Intl.DateTimeFormat('es-ES', { month: 'short', year: '2-digit' }).format(new Date(`${month}-15T12:00:00`)),
+    value,
+  }));
+  qs('#kpiTrendSummary').textContent = monthlyValues.length > 12 ? 'Ultimos 12 meses del filtro' : 'Importe neto por mes';
+  renderKpiBars('kpiTrendChart', monthlyEntries, value => fmtMoney.format(value), 'No hay facturas con fecha en el filtro.');
+
+  const statusEntries = ['pagada', 'enviada', 'pendiente_envio', 'proforma']
+    .map(status => ({ label: kpiStatusLabel(status), value: rows.filter(invoice => kpiStatusKey(invoice) === status).length }))
+    .filter(entry => entry.value);
+  renderKpiBars('kpiStatusChart', statusEntries, value => `${value.toLocaleString('es-ES')} doc.`);
+
+  const clientTotals = new Map();
+  financialRows.forEach(invoice => {
+    const name = cleanString(invoice.client_name) || 'Sin cliente';
+    clientTotals.set(name, (clientTotals.get(name) || 0) + kpiAmount(invoice));
+  });
+  const clientEntries = [...clientTotals.entries()].sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 8).map(([label, value]) => ({ label, value }));
+  renderKpiBars('kpiClientsChart', clientEntries, value => fmtMoney.format(value));
+
+  const paymentTotals = new Map();
+  financialRows.forEach(invoice => {
+    const label = kpiPaymentLabel(invoice.payment_method);
+    paymentTotals.set(label, (paymentTotals.get(label) || 0) + kpiAmount(invoice));
+  });
+  const paymentEntries = [...paymentTotals.entries()].sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 6).map(([label, value]) => ({ label, value }));
+  renderKpiBars('kpiPaymentChart', paymentEntries, value => fmtMoney.format(value));
+
+  const tableRows = rows.slice(0, 100);
+  qs('#kpiDetailSummary').textContent = rows.length
+    ? `${tableRows.length < rows.length ? `Mostrando ${tableRows.length} de ` : ''}${rows.length.toLocaleString('es-ES')} documentos filtrados`
+    : 'Sin documentos que coincidan con los filtros.';
+  qs('#kpiInvoicesTable').innerHTML = tableRows.length ? tableRows.map(invoice => {
+    const status = kpiStatusKey(invoice);
+    const statusClass = status === 'pagada' ? 'paid' : status === 'proforma' ? 'proforma' : 'pending';
+    const amount = kpiAmount(invoice);
+    return `<tr><td>${escapeHtml(invoiceDateLabel(invoice))}</td><td><strong>${escapeHtml(invoice.invoice_number || '-')}</strong></td><td>${escapeHtml(invoiceTypeLabel(invoice.invoice_type))}</td><td>${escapeHtml(invoice.client_name || '-')}</td><td><span class="kpi-status-pill ${statusClass}">${escapeHtml(kpiStatusLabel(status))}</span></td><td>${escapeHtml(kpiPaymentLabel(invoice.payment_method))}</td><td class="${amount < 0 ? 'kpi-negative' : ''}">${escapeHtml(fmtMoney.format(amount))}</td></tr>`;
+  }).join('') : emptyTableRow(7, 'Sin documentos que coincidan con los filtros.');
+}
+
+async function loadKpis(force = false) {
+  try {
+    if (force || !state.invoiceHistoryLoaded) {
+      state.invoices = await api('/api/invoices?full=true');
+      state.invoicesLoaded = true;
+      state.invoiceHistoryLoaded = true;
+    }
+    renderKpiFilters();
+    renderKpiDashboard();
+  } catch (err) {
+    toast(err.message || 'No se ha podido cargar el historico para los KPIs.');
+  }
+}
+
+function bindKpiFilters() {
+  document.querySelectorAll('[data-kpi-filter]').forEach(input => {
+    const eventName = input.tagName === 'SELECT' ? 'change' : 'input';
+    input.addEventListener(eventName, event => {
+      state.kpiFilters[event.target.dataset.kpiFilter] = event.target.value || '';
+      renderKpiDashboard();
+    });
+  });
 }
 
 function bindConfigSearches() {
@@ -1473,6 +1726,7 @@ function bindConfigActions() {
       upsertStateRow('invoices', saved);
       toast('Estado actualizado.');
       renderInvoicesTable();
+      if (qs('#kpiView')?.classList.contains('active')) renderKpiDashboard();
     } catch (err) {
       toast(err.message || 'No se ha podido actualizar el estado.');
     }
@@ -1552,6 +1806,7 @@ async function init() {
   });
   qs('#invoiceViewBtn').addEventListener('click', () => setView('invoice'));
   qs('#configViewBtn').addEventListener('click', () => setView('config'));
+  qs('#kpiViewBtn').addEventListener('click', () => setView('kpis'));
   qs('#voiceBtn').addEventListener('click', () => qs('#voicePanel').classList.add('show'));
   qs('#voiceStartBtn').addEventListener('click', startVoiceAssistant);
   qs('#voiceRepeatBtn').addEventListener('click', askVoiceStep);
@@ -1561,6 +1816,12 @@ async function init() {
     qs('#voicePanel').classList.remove('show');
   });
   qs('#refreshConfigBtn').addEventListener('click', loadConfig);
+  qs('#refreshKpisBtn').addEventListener('click', () => loadKpis(true));
+  qs('#clearKpiFiltersBtn').addEventListener('click', () => {
+    state.kpiFilters = { from: '', to: '', type: 'all', status: 'all', client: 'all', payment: 'all', delivery: 'all', search: '' };
+    renderKpiFilters();
+    renderKpiDashboard();
+  });
   qs('#clientInput').addEventListener('change', selectClientByInput);
   qs('#clientInput').addEventListener('input', () => {
     selectClientByInput();
@@ -1599,6 +1860,7 @@ async function init() {
   qs('#newServiceBtn').addEventListener('click', clearServiceForm);
   qs('#newUserBtn').addEventListener('click', clearUserForm);
   bindConfigSearches();
+  bindKpiFilters();
   window.addEventListener('beforeprint', () => {
     updatePrintTexts();
     syncNotesPrintState();

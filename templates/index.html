@@ -27,6 +27,7 @@
       <nav class="toolbar-actions global-nav" aria-label="Navegacion principal">
         <button class="btn secondary active" id="invoiceViewBtn" type="button">Factura</button>
         <button class="btn secondary" id="configViewBtn" type="button">Configuracion</button>
+        <button class="btn secondary" id="kpiViewBtn" type="button">Resumen KPIs</button>
         <a class="btn secondary nav-link" href="/">Empresas</a>
         <button class="btn secondary" id="logoutBtn" type="button">Salir</button>
       </nav>
@@ -177,6 +178,109 @@
         </section>
 
       </aside>
+    </main>
+
+    <main class="kpi-view app-view no-print" id="kpiView">
+      <section class="config-header kpi-header">
+        <div>
+          <p class="eyebrow">Resumen KPIs</p>
+          <h2>Analisis del historico</h2>
+          <p class="muted">Explora la facturacion, el cobro y la evolucion de tus documentos con filtros a medida.</p>
+        </div>
+        <button class="btn primary" id="refreshKpisBtn" type="button">Actualizar datos</button>
+      </section>
+
+      <section class="panel-card kpi-filters-card">
+        <div class="kpi-section-heading">
+          <div>
+            <h3>Filtros del historico</h3>
+            <p class="muted" id="kpiFilterSummary">Todos los documentos</p>
+          </div>
+          <button class="btn secondary compact" id="clearKpiFiltersBtn" type="button">Limpiar filtros</button>
+        </div>
+        <div class="kpi-filters-grid">
+          <label>Desde<input id="kpiFromDate" data-kpi-filter="from" type="date" /></label>
+          <label>Hasta<input id="kpiToDate" data-kpi-filter="to" type="date" /></label>
+          <label>Tipo<select id="kpiTypeFilter" data-kpi-filter="type"><option value="all">Todos</option><option value="invoice">Facturas</option><option value="proforma">Proformas</option><option value="credit_note">Facturas de abono</option></select></label>
+          <label>Estado<select id="kpiStatusFilter" data-kpi-filter="status"><option value="all">Todos</option><option value="proforma">Proforma</option><option value="pendiente_envio">Pendiente de envio</option><option value="enviada">Enviada</option><option value="pagada">Pagada</option></select></label>
+          <label>Cliente<select id="kpiClientFilter" data-kpi-filter="client"><option value="all">Todos los clientes</option></select></label>
+          <label>Forma de pago<select id="kpiPaymentFilter" data-kpi-filter="payment"><option value="all">Todas</option></select></label>
+          <label>Envio<select id="kpiDeliveryFilter" data-kpi-filter="delivery"><option value="all">Todos</option><option value="email">Email</option><option value="postal">Correo postal</option></select></label>
+          <label class="kpi-search-field">Buscar<input id="kpiSearchFilter" data-kpi-filter="search" type="search" placeholder="Documento, cliente, notas..." autocomplete="off" /></label>
+        </div>
+      </section>
+
+      <section class="kpi-cards" aria-label="Indicadores principales">
+        <article class="kpi-card kpi-card-accent">
+          <span class="kpi-card-label">Documentos</span>
+          <strong id="kpiDocuments">0</strong>
+          <small id="kpiDocumentsHint">En el filtro actual</small>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-card-label">Facturacion neta</span>
+          <strong id="kpiNetSales">0,00 EUR</strong>
+          <small>Facturas y abonos, sin proformas</small>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-card-label">Pagado</span>
+          <strong id="kpiPaid">0,00 EUR</strong>
+          <small>Documentos con estado pagada</small>
+        </article>
+        <article class="kpi-card kpi-card-warm">
+          <span class="kpi-card-label">Pendiente de cobro</span>
+          <strong id="kpiPending">0,00 EUR</strong>
+          <small>Enviadas o pendientes de envio</small>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-card-label">Ticket medio</span>
+          <strong id="kpiAverageTicket">0,00 EUR</strong>
+          <small>Por documento facturable</small>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-card-label">Clientes activos</span>
+          <strong id="kpiClients">0</strong>
+          <small>Clientes con actividad en el filtro</small>
+        </article>
+      </section>
+
+      <section class="kpi-dashboard-grid">
+        <article class="panel-card kpi-chart-card kpi-trend-card">
+          <div class="kpi-section-heading">
+            <div><h3>Evolucion mensual</h3><p class="muted" id="kpiTrendSummary">Importe neto por mes</p></div>
+          </div>
+          <div id="kpiTrendChart" class="kpi-chart" aria-label="Evolucion mensual de la facturacion"></div>
+        </article>
+        <article class="panel-card kpi-chart-card">
+          <div class="kpi-section-heading">
+            <div><h3>Estado de los documentos</h3><p class="muted">Numero de documentos por estado</p></div>
+          </div>
+          <div id="kpiStatusChart" class="kpi-chart" aria-label="Documentos por estado"></div>
+        </article>
+        <article class="panel-card kpi-chart-card">
+          <div class="kpi-section-heading">
+            <div><h3>Clientes principales</h3><p class="muted">Facturacion neta por cliente</p></div>
+          </div>
+          <div id="kpiClientsChart" class="kpi-chart" aria-label="Facturacion neta por cliente"></div>
+        </article>
+        <article class="panel-card kpi-chart-card">
+          <div class="kpi-section-heading">
+            <div><h3>Formas de pago</h3><p class="muted">Importe neto por forma de pago</p></div>
+          </div>
+          <div id="kpiPaymentChart" class="kpi-chart" aria-label="Facturacion neta por forma de pago"></div>
+        </article>
+      </section>
+
+      <section class="panel-card kpi-detail-card">
+        <div class="kpi-section-heading">
+          <div><h3>Detalle del historico</h3><p class="muted" id="kpiDetailSummary">Sin documentos</p></div>
+        </div>
+        <div class="table-wrap kpi-table-wrap">
+          <table class="config-table kpi-table">
+            <thead><tr><th>Fecha</th><th>Documento</th><th>Tipo</th><th>Cliente</th><th>Estado</th><th>Pago</th><th>Total</th></tr></thead>
+            <tbody id="kpiInvoicesTable"></tbody>
+          </table>
+        </div>
+      </section>
     </main>
 
     <main class="config-view app-view no-print" id="configView">

@@ -614,8 +614,8 @@ def next_credit_note_preview() -> dict[str, Any]:
     return require_supabase().preview_credit_note_number(fiscal_year)
 
 
-def load_invoices_safe() -> list[dict[str, Any]]:
-    return require_supabase().list_invoices()
+def load_invoices_safe(limit: Optional[int] = 50) -> list[dict[str, Any]]:
+    return require_supabase().list_invoices(limit=limit)
 
 
 def calculate_invoice(payload: InvoiceIn) -> dict[str, Any]:
@@ -1035,13 +1035,20 @@ class SupabaseStore:
         inserted["items"] = items
         return inserted
 
-    def list_invoices(self) -> list[dict[str, Any]]:
+    def list_invoices(self, limit: Optional[int] = 50) -> list[dict[str, Any]]:
+        def query_invoices(include_deleted_filter: bool = True):
+            query = self.client().table(table_name("invoices")).select("*")
+            if include_deleted_filter:
+                query = query.is_("deleted_at", "null")
+            query = query.order("created_at", desc=True)
+            return query.limit(limit) if limit is not None else query
+
         try:
-            result = self.client().table(table_name("invoices")).select("*").is_("deleted_at", "null").order("created_at", desc=True).limit(50).execute()
+            result = query_invoices().execute()
         except Exception as exc:
             if "deleted_at" not in str(exc):
                 raise
-            result = self.client().table(table_name("invoices")).select("*").order("created_at", desc=True).limit(50).execute()
+            result = query_invoices(include_deleted_filter=False).execute()
         return result.data or []
 
     def get_invoice(self, invoice_id: str) -> dict[str, Any]:
@@ -1303,8 +1310,8 @@ def create_invoice(payload: InvoiceIn, request: Request, user: dict[str, Any] = 
 
 
 @app.get("/api/invoices")
-def list_invoices(user: dict[str, Any] = Depends(require_roles("admin", "gestor", "lectura"))):
-    return load_invoices_safe()
+def list_invoices(full: bool = False, user: dict[str, Any] = Depends(require_roles("admin", "gestor", "lectura"))):
+    return load_invoices_safe(limit=None if full else 50)
 
 
 @app.get("/api/invoices/{invoice_id}")
