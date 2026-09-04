@@ -204,9 +204,10 @@
           <label>Tipo<select id="kpiTypeFilter" data-kpi-filter="type"><option value="all">Todos</option><option value="invoice">Facturas</option><option value="proforma">Proformas</option><option value="credit_note">Facturas de abono</option></select></label>
           <label>Estado<select id="kpiStatusFilter" data-kpi-filter="status"><option value="all">Todos</option><option value="proforma">Proforma</option><option value="pendiente_envio">Pendiente de envio</option><option value="enviada">Enviada</option><option value="pagada">Pagada</option></select></label>
           <label>Cliente<select id="kpiClientFilter" data-kpi-filter="client"><option value="all">Todos los clientes</option></select></label>
+          <label>Concepto<select id="kpiConceptFilter" data-kpi-filter="concept"><option value="all">Todos los conceptos</option></select></label>
           <label>Forma de pago<select id="kpiPaymentFilter" data-kpi-filter="payment"><option value="all">Todas</option></select></label>
           <label>Envio<select id="kpiDeliveryFilter" data-kpi-filter="delivery"><option value="all">Todos</option><option value="email">Email</option><option value="postal">Correo postal</option></select></label>
-          <label class="kpi-search-field">Buscar<input id="kpiSearchFilter" data-kpi-filter="search" type="search" placeholder="Documento, cliente, notas..." autocomplete="off" /></label>
+          <label class="kpi-search-field">Buscar<input id="kpiSearchFilter" data-kpi-filter="search" type="search" placeholder="Documento, cliente, concepto, notas..." autocomplete="off" /></label>
         </div>
       </section>
 
@@ -276,7 +277,7 @@
         </div>
         <div class="table-wrap kpi-table-wrap">
           <table class="config-table kpi-table">
-            <thead><tr><th>Fecha</th><th>Documento</th><th>Tipo</th><th>Cliente</th><th>Estado</th><th>Pago</th><th>Total</th></tr></thead>
+            <thead><tr><th>Fecha</th><th>Documento</th><th>Tipo</th><th>Cliente</th><th>Concepto</th><th>Estado</th><th>Pago</th><th>Total</th></tr></thead>
             <tbody id="kpiInvoicesTable"></tbody>
           </table>
         </div>

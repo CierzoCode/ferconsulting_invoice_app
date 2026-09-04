@@ -614,8 +614,8 @@ def next_credit_note_preview() -> dict[str, Any]:
     return require_supabase().preview_credit_note_number(fiscal_year)
 
 
-def load_invoices_safe(limit: Optional[int] = 50) -> list[dict[str, Any]]:
-    return require_supabase().list_invoices(limit=limit)
+def load_invoices_safe(limit: Optional[int] = 50, include_items: bool = False) -> list[dict[str, Any]]:
+    return require_supabase().list_invoices(limit=limit, include_items=include_items)
 
 
 def calculate_invoice(payload: InvoiceIn) -> dict[str, Any]:
@@ -1035,7 +1035,7 @@ class SupabaseStore:
         inserted["items"] = items
         return inserted
 
-    def list_invoices(self, limit: Optional[int] = 50) -> list[dict[str, Any]]:
+    def list_invoices(self, limit: Optional[int] = 50, include_items: bool = False) -> list[dict[str, Any]]:
         def query_invoices(include_deleted_filter: bool = True):
             query = self.client().table(table_name("invoices")).select("*")
             if include_deleted_filter:
@@ -1049,7 +1049,28 @@ class SupabaseStore:
             if "deleted_at" not in str(exc):
                 raise
             result = query_invoices(include_deleted_filter=False).execute()
-        return result.data or []
+        invoices = result.data or []
+        if not include_items or not invoices:
+            return invoices
+
+        invoice_ids = [invoice.get("id") for invoice in invoices if invoice.get("id")]
+        if not invoice_ids:
+            return invoices
+
+        items_result = (
+            self.client()
+            .table(table_name("invoice_items"))
+            .select("*")
+            .in_("invoice_id", invoice_ids)
+            .order("line_number")
+            .execute()
+        )
+        items_by_invoice: dict[str, list[dict[str, Any]]] = {}
+        for item in items_result.data or []:
+            items_by_invoice.setdefault(str(item.get("invoice_id")), []).append(item)
+        for invoice in invoices:
+            invoice["items"] = items_by_invoice.get(str(invoice.get("id")), [])
+        return invoices
 
     def get_invoice(self, invoice_id: str) -> dict[str, Any]:
         try:
@@ -1311,7 +1332,7 @@ def create_invoice(payload: InvoiceIn, request: Request, user: dict[str, Any] = 
 
 @app.get("/api/invoices")
 def list_invoices(full: bool = False, user: dict[str, Any] = Depends(require_roles("admin", "gestor", "lectura"))):
-    return load_invoices_safe(limit=None if full else 50)
+    return load_invoices_safe(limit=None if full else 50, include_items=full)
 
 
 @app.get("/api/invoices/{invoice_id}")

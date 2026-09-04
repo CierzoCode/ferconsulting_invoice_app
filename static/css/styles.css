@@ -154,7 +154,7 @@ dt { color: var(--muted); } dd { margin: 0; font-weight: 800; text-align: right;
 .client-row-actions .mini-btn { width: 100%; margin: 0; white-space: nowrap; }
 .client-row-actions .label-btn { grid-column: 1 / -1; }
 .client-label-page { display: none; }
-.kpi-view { display: grid; gap: 18px; }
+.kpi-view { display: none; gap: 18px; }
 .kpi-header { margin-bottom: 0; }
 .kpi-header h2 { margin: 0; font-size: 32px; }
 .kpi-header .muted { margin: 6px 0 0; }
@@ -186,7 +186,7 @@ dt { color: var(--muted); } dd { margin: 0; font-weight: 800; text-align: right;
 .kpi-empty { display: grid; place-items: center; min-height: 150px; padding: 20px; border: 1px dashed var(--line); border-radius: 8px; color: var(--muted); font-weight: 750; text-align: center; }
 .kpi-detail-card { display: grid; gap: 18px; }
 .kpi-table-wrap { max-height: 460px; }
-.kpi-table { min-width: 820px; }
+.kpi-table { min-width: 980px; }
 .kpi-table th, .kpi-table td { vertical-align: middle; }
 .kpi-table td:last-child, .kpi-table th:last-child { text-align: right; }
 .kpi-status-pill { display: inline-flex; align-items: center; border-radius: 999px; padding: 4px 8px; background: #eef3e8; color: var(--accent-dark); font-size: 11px; font-weight: 850; white-space: nowrap; }

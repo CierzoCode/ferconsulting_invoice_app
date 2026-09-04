@@ -23,6 +23,7 @@ const state = {
     type: 'all',
     status: 'all',
     client: 'all',
+    concept: 'all',
     payment: 'all',
     delivery: 'all',
     search: '',
@@ -1109,6 +1110,13 @@ function kpiAmount(invoice) {
   return numericValue(invoice.subtotal) + numericValue(invoice.vat_amount) - numericValue(invoice.withholding_amount);
 }
 
+function invoiceConcepts(invoice) {
+  const items = Array.isArray(invoice.items) ? invoice.items : [];
+  const values = items.flatMap(item => [item.description, item.service_name, item.name]);
+  values.push(invoice.concept, invoice.task_concept);
+  return [...new Set(values.map(cleanString).filter(Boolean))];
+}
+
 function kpiFinancialRows(rows) {
   return rows.filter(invoice => invoice.invoice_type !== 'proforma');
 }
@@ -1121,11 +1129,13 @@ function kpiFilterRows() {
     const status = kpiStatusKey(invoice);
     const payment = cleanString(invoice.payment_method);
     const delivery = cleanString(invoice.delivery_method);
+    const concepts = invoiceConcepts(invoice);
     if (filters.from && (!date || date < filters.from)) return false;
     if (filters.to && (!date || date > filters.to)) return false;
     if (filters.type !== 'all' && type !== filters.type) return false;
     if (filters.status !== 'all' && status !== filters.status) return false;
     if (filters.client !== 'all' && cleanString(invoice.client_name) !== filters.client) return false;
+    if (filters.concept !== 'all' && !concepts.some(concept => normalize(concept) === normalize(filters.concept))) return false;
     if (filters.payment !== 'all' && payment !== filters.payment) return false;
     if (filters.delivery !== 'all' && delivery !== filters.delivery) return false;
     if (filters.search) {
@@ -1137,6 +1147,7 @@ function kpiFilterRows() {
         invoice.delivery_method,
         kpiStatusLabel(status),
         invoice.notes,
+        concepts.join(' '),
         invoice.total,
       ].join(' '));
       if (!haystack.includes(normalize(filters.search))) return false;
@@ -1156,17 +1167,24 @@ function kpiOptionMarkup(values, selected, allValue, allLabel, labeler = value =
 function renderKpiFilters() {
   const clients = [...new Set(state.invoices.map(invoice => cleanString(invoice.client_name)).filter(Boolean))]
     .sort((a, b) => a.localeCompare(b, 'es'));
+  const concepts = [...new Set(state.invoices.flatMap(invoice => invoiceConcepts(invoice)))]
+    .sort((a, b) => a.localeCompare(b, 'es'));
   const payments = [...new Set(state.invoices.map(invoice => cleanString(invoice.payment_method)).filter(Boolean))]
     .sort((a, b) => kpiPaymentLabel(a).localeCompare(kpiPaymentLabel(b), 'es'));
   const clientSelect = qs('#kpiClientFilter');
+  const conceptSelect = qs('#kpiConceptFilter');
   const paymentSelect = qs('#kpiPaymentFilter');
+  if (!clients.includes(state.kpiFilters.client)) state.kpiFilters.client = 'all';
+  if (!concepts.includes(state.kpiFilters.concept)) state.kpiFilters.concept = 'all';
+  if (!payments.includes(state.kpiFilters.payment)) state.kpiFilters.payment = 'all';
   if (clientSelect) clientSelect.innerHTML = kpiOptionMarkup(clients, state.kpiFilters.client, 'all', 'Todos los clientes');
+  if (conceptSelect) conceptSelect.innerHTML = kpiOptionMarkup(concepts, state.kpiFilters.concept, 'all', 'Todos los conceptos');
   if (paymentSelect) paymentSelect.innerHTML = kpiOptionMarkup(payments, state.kpiFilters.payment, 'all', 'Todas', kpiPaymentLabel);
   ['from', 'to', 'search'].forEach(kind => {
     const input = qs(`#kpi${kind === 'from' ? 'From' : kind === 'to' ? 'To' : 'Search'}${kind === 'search' ? 'Filter' : 'Date'}`);
     if (input) input.value = state.kpiFilters[kind];
   });
-  ['type', 'status', 'client', 'payment', 'delivery'].forEach(kind => {
+  ['type', 'status', 'client', 'concept', 'payment', 'delivery'].forEach(kind => {
     const input = qs(`#kpi${kind[0].toUpperCase()}${kind.slice(1)}Filter`);
     if (input) input.value = state.kpiFilters[kind];
   });
@@ -1210,6 +1228,7 @@ function renderKpiDashboard() {
   if (state.kpiFilters.type !== 'all') activeFilters.push(invoiceTypeLabel(state.kpiFilters.type));
   if (state.kpiFilters.status !== 'all') activeFilters.push(kpiStatusLabel(state.kpiFilters.status));
   if (state.kpiFilters.client !== 'all') activeFilters.push(state.kpiFilters.client);
+  if (state.kpiFilters.concept !== 'all') activeFilters.push(`concepto: ${state.kpiFilters.concept}`);
   if (state.kpiFilters.payment !== 'all') activeFilters.push(kpiPaymentLabel(state.kpiFilters.payment));
   if (state.kpiFilters.delivery !== 'all') activeFilters.push(kpiDeliveryLabel(state.kpiFilters.delivery));
   if (state.kpiFilters.search) activeFilters.push(`"${state.kpiFilters.search}"`);
@@ -1259,8 +1278,8 @@ function renderKpiDashboard() {
     const status = kpiStatusKey(invoice);
     const statusClass = status === 'pagada' ? 'paid' : status === 'proforma' ? 'proforma' : 'pending';
     const amount = kpiAmount(invoice);
-    return `<tr><td>${escapeHtml(invoiceDateLabel(invoice))}</td><td><strong>${escapeHtml(invoice.invoice_number || '-')}</strong></td><td>${escapeHtml(invoiceTypeLabel(invoice.invoice_type))}</td><td>${escapeHtml(invoice.client_name || '-')}</td><td><span class="kpi-status-pill ${statusClass}">${escapeHtml(kpiStatusLabel(status))}</span></td><td>${escapeHtml(kpiPaymentLabel(invoice.payment_method))}</td><td class="${amount < 0 ? 'kpi-negative' : ''}">${escapeHtml(fmtMoney.format(amount))}</td></tr>`;
-  }).join('') : emptyTableRow(7, 'Sin documentos que coincidan con los filtros.');
+    return `<tr><td>${escapeHtml(invoiceDateLabel(invoice))}</td><td><strong>${escapeHtml(invoice.invoice_number || '-')}</strong></td><td>${escapeHtml(invoiceTypeLabel(invoice.invoice_type))}</td><td>${escapeHtml(invoice.client_name || '-')}</td><td>${escapeHtml(invoiceConcepts(invoice).join(', ') || '-')}</td><td><span class="kpi-status-pill ${statusClass}">${escapeHtml(kpiStatusLabel(status))}</span></td><td>${escapeHtml(kpiPaymentLabel(invoice.payment_method))}</td><td class="${amount < 0 ? 'kpi-negative' : ''}">${escapeHtml(fmtMoney.format(amount))}</td></tr>`;
+  }).join('') : emptyTableRow(8, 'Sin documentos que coincidan con los filtros.');
 }
 
 async function loadKpis(force = false) {
@@ -1818,7 +1837,7 @@ async function init() {
   qs('#refreshConfigBtn').addEventListener('click', loadConfig);
   qs('#refreshKpisBtn').addEventListener('click', () => loadKpis(true));
   qs('#clearKpiFiltersBtn').addEventListener('click', () => {
-    state.kpiFilters = { from: '', to: '', type: 'all', status: 'all', client: 'all', payment: 'all', delivery: 'all', search: '' };
+    state.kpiFilters = { from: '', to: '', type: 'all', status: 'all', client: 'all', concept: 'all', payment: 'all', delivery: 'all', search: '' };
     renderKpiFilters();
     renderKpiDashboard();
   });
