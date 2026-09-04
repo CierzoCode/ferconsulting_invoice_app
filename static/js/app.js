@@ -23,7 +23,7 @@ const state = {
     type: 'all',
     status: 'all',
     client: 'all',
-    concept: 'all',
+    concept: '',
     payment: 'all',
     delivery: 'all',
     search: '',
@@ -1138,7 +1138,7 @@ function kpiFilterRows() {
     if (filters.type !== 'all' && type !== filters.type) return false;
     if (filters.status !== 'all' && status !== filters.status) return false;
     if (filters.client !== 'all' && cleanString(invoice.client_name) !== filters.client) return false;
-    if (filters.concept !== 'all' && !concepts.some(concept => normalize(concept) === normalize(filters.concept))) return false;
+    if (filters.concept && !concepts.some(concept => normalize(concept).includes(normalize(filters.concept)))) return false;
     if (filters.payment !== 'all' && payment !== filters.payment) return false;
     if (filters.delivery !== 'all' && delivery !== filters.delivery) return false;
     if (filters.search) {
@@ -1175,13 +1175,12 @@ function renderKpiFilters() {
   const payments = [...new Set(state.invoices.map(invoice => cleanString(invoice.payment_method)).filter(Boolean))]
     .sort((a, b) => kpiPaymentLabel(a).localeCompare(kpiPaymentLabel(b), 'es'));
   const clientSelect = qs('#kpiClientFilter');
-  const conceptSelect = qs('#kpiConceptFilter');
+  const conceptOptions = qs('#kpiConceptOptions');
   const paymentSelect = qs('#kpiPaymentFilter');
   if (!clients.includes(state.kpiFilters.client)) state.kpiFilters.client = 'all';
-  if (!concepts.includes(state.kpiFilters.concept)) state.kpiFilters.concept = 'all';
   if (!payments.includes(state.kpiFilters.payment)) state.kpiFilters.payment = 'all';
   if (clientSelect) clientSelect.innerHTML = kpiOptionMarkup(clients, state.kpiFilters.client, 'all', 'Todos los clientes');
-  if (conceptSelect) conceptSelect.innerHTML = kpiOptionMarkup(concepts, state.kpiFilters.concept, 'all', 'Todos los conceptos');
+  if (conceptOptions) conceptOptions.innerHTML = concepts.map(concept => `<option value="${escapeHtml(concept)}"></option>`).join('');
   if (paymentSelect) paymentSelect.innerHTML = kpiOptionMarkup(payments, state.kpiFilters.payment, 'all', 'Todas', kpiPaymentLabel);
   ['from', 'to', 'search'].forEach(kind => {
     const input = qs(`#kpi${kind === 'from' ? 'From' : kind === 'to' ? 'To' : 'Search'}${kind === 'search' ? 'Filter' : 'Date'}`);
@@ -1231,7 +1230,7 @@ function renderKpiDashboard() {
   if (state.kpiFilters.type !== 'all') activeFilters.push(invoiceTypeLabel(state.kpiFilters.type));
   if (state.kpiFilters.status !== 'all') activeFilters.push(kpiStatusLabel(state.kpiFilters.status));
   if (state.kpiFilters.client !== 'all') activeFilters.push(state.kpiFilters.client);
-  if (state.kpiFilters.concept !== 'all') activeFilters.push(`concepto: ${state.kpiFilters.concept}`);
+  if (state.kpiFilters.concept) activeFilters.push(`concepto: ${state.kpiFilters.concept}`);
   if (state.kpiFilters.payment !== 'all') activeFilters.push(kpiPaymentLabel(state.kpiFilters.payment));
   if (state.kpiFilters.delivery !== 'all') activeFilters.push(kpiDeliveryLabel(state.kpiFilters.delivery));
   if (state.kpiFilters.search) activeFilters.push(`"${state.kpiFilters.search}"`);
@@ -1840,7 +1839,7 @@ async function init() {
   qs('#refreshConfigBtn').addEventListener('click', loadConfig);
   qs('#refreshKpisBtn').addEventListener('click', () => loadKpis(true));
   qs('#clearKpiFiltersBtn').addEventListener('click', () => {
-    state.kpiFilters = { from: '', to: '', type: 'all', status: 'all', client: 'all', concept: 'all', payment: 'all', delivery: 'all', search: '' };
+    state.kpiFilters = { from: '', to: '', type: 'all', status: 'all', client: 'all', concept: '', payment: 'all', delivery: 'all', search: '' };
     renderKpiFilters();
     renderKpiDashboard();
   });
