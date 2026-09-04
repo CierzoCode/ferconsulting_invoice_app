@@ -95,6 +95,7 @@ dt { color: var(--muted); } dd { margin: 0; font-weight: 800; text-align: right;
 .toast.show { transform: translateY(0); }
 .print-only { display: none; }
 .app-view { display: none; }
+.app-view[hidden] { display: none !important; }
 .app-view.active.layout { display: grid; }
 .app-view.active.config-view { display: block; }
 .app-view.active.kpi-view { display: block; }

@@ -429,9 +429,12 @@ async function api(path, options = {}) {
 function setView(name) {
   const view = ['config', 'kpis'].includes(name) ? name : 'invoice';
   sessionStorage.setItem(viewKey, view);
-  qs('#invoiceView').classList.toggle('active', view === 'invoice');
-  qs('#configView').classList.toggle('active', view === 'config');
-  qs('#kpiView').classList.toggle('active', view === 'kpis');
+  [['#invoiceView', 'invoice'], ['#configView', 'config'], ['#kpiView', 'kpis']].forEach(([selector, viewName]) => {
+    const element = qs(selector);
+    const isActive = view === viewName;
+    element.classList.toggle('active', isActive);
+    element.hidden = !isActive;
+  });
   qs('#printBtn').style.display = view === 'invoice' ? '' : 'none';
   qs('#registerBtn').style.display = view === 'invoice' ? '' : 'none';
   qs('#invoiceViewBtn').classList.toggle('active', view === 'invoice');
