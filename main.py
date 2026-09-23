@@ -11,7 +11,7 @@ from copy import deepcopy
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -192,6 +192,7 @@ class ClientSnapshot(BaseModel):
 class InvoiceIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
+    request_id: Optional[UUID] = None
     invoice_type: str = "invoice"
     invoice_series: str = "numeric"
     invoice_date: Optional[date] = None
@@ -1035,6 +1036,19 @@ class SupabaseStore:
         inserted["items"] = items
         return inserted
 
+    def create_fer_invoice_atomic(self, invoice: dict[str, Any]) -> dict[str, Any]:
+        items = invoice.pop("items")
+        try:
+            result = self.client().rpc("create_fer_invoice_atomic", {
+                "p_invoice": invoice,
+                "p_items": items,
+            }).execute()
+        except Exception as exc:
+            if "create_fer_invoice_atomic" in str(exc) and ("schema cache" in str(exc) or "could not find" in str(exc).lower()):
+                raise HTTPException(status_code=503, detail="Falta aplicar la migracion de registro atomico de facturas.") from exc
+            raise
+        return result.data
+
     def list_invoices(self, limit: Optional[int] = 50, include_items: bool = False) -> list[dict[str, Any]]:
         def query_invoices(include_deleted_filter: bool = True):
             query = self.client().table(table_name("invoices")).select("*")
@@ -1276,7 +1290,9 @@ def create_invoice(payload: InvoiceIn, request: Request, user: dict[str, Any] = 
     store = active_store()
     invoice_type = clean_invoice_type(payload.invoice_type)
     invoice_series = clean_invoice_series(payload.invoice_series, invoice_type)
-    if invoice_type == "proforma":
+    if current_company_slug() == DEFAULT_COMPANY_SLUG:
+        reserved = None
+    elif invoice_type == "proforma":
         reserved = store.reserve_proforma_number(payload.fiscal_year)
     elif invoice_type == "credit_note":
         reserved = store.reserve_credit_note_number(payload.fiscal_year)
@@ -1291,9 +1307,9 @@ def create_invoice(payload: InvoiceIn, request: Request, user: dict[str, Any] = 
         "id": invoice_id,
         "invoice_type": invoice_type,
         **({"invoice_series": invoice_series} if current_company_slug() == "fincas-lasheras-blanco" else {}),
-        "invoice_number": reserved["invoice_number"],
+        "invoice_number": reserved["invoice_number"] if reserved else "",
         "fiscal_year": payload.fiscal_year,
-        "sequence": reserved["sequence"],
+        "sequence": reserved["sequence"] if reserved else 0,
         "invoice_date": today.isoformat(),
         "client_id": payload.client.id,
         "client_name": payload.client.name,
@@ -1317,15 +1333,29 @@ def create_invoice(payload: InvoiceIn, request: Request, user: dict[str, Any] = 
         "created_at": datetime.utcnow().isoformat() + "Z",
         "items": calculations["items"],
     }
-    saved = store.save_invoice(deepcopy(invoice))
-    store.update_client_defaults(payload.client.id, payload.payment_method, payload.delivery_method)
-    update_client_price_history(payload.client, calculations["items"])
-    audit_log("create", user, request, "invoice", saved.get("id"), {"invoice_number": saved.get("invoice_number")})
+    if current_company_slug() == DEFAULT_COMPANY_SLUG:
+        invoice["id"] = str(payload.request_id or uuid4())
+        atomic_result = store.create_fer_invoice_atomic(deepcopy(invoice))
+        saved = atomic_result["invoice"]
+        created = atomic_result["created"]
+    else:
+        saved = store.save_invoice(deepcopy(invoice))
+        created = True
+    if created:
+        store.update_client_defaults(payload.client.id, payload.payment_method, payload.delivery_method)
+        update_client_price_history(payload.client, calculations["items"])
+        audit_log("create", user, request, "invoice", saved.get("id"), {"invoice_number": saved.get("invoice_number")})
+    try:
+        previews = {
+            "next": next_invoice_preview(),
+            "proforma_next": next_proforma_preview(),
+            "credit_note_next": next_credit_note_preview(),
+        }
+    except Exception:
+        previews = {"next": None, "proforma_next": None, "credit_note_next": None}
     return {
         "invoice": saved,
-        "next": next_invoice_preview(),
-        "proforma_next": next_proforma_preview(),
-        "credit_note_next": next_credit_note_preview(),
+        **previews,
         "storage": storage_name(),
     }
 

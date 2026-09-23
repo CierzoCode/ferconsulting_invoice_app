@@ -51,6 +51,7 @@ const fmtDate = new Intl.DateTimeFormat('es-ES');
 const qs = (s) => document.querySelector(s);
 const urlParams = new URLSearchParams(window.location.search);
 const invoiceDraftKey = `invoice_draft_${companySlug}`;
+const invoiceRequestKey = `invoice_request_${companySlug}`;
 const viewKey = `active_view_${companySlug}`;
 
 function toast(message) {
@@ -821,6 +822,14 @@ async function registerInvoice() {
   if (payload.invoice_type === 'credit_note' && payload.items.some(item => item.quantity >= 0)) {
     return toast('Indica una cantidad en cada linea del abono. Se guardara automaticamente en negativo.');
   }
+  if (isFerConsulting && !state.editingInvoiceId) {
+    let requestId = sessionStorage.getItem(invoiceRequestKey);
+    if (!requestId) {
+      requestId = crypto.randomUUID();
+      sessionStorage.setItem(invoiceRequestKey, requestId);
+    }
+    payload.request_id = requestId;
+  }
   const btn = qs('#registerBtn');
   btn.disabled = true;
   try {
@@ -861,6 +870,7 @@ async function registerInvoice() {
 }
 
 function clearForm(showToast = true) {
+  sessionStorage.removeItem(invoiceRequestKey);
   state.editingInvoiceId = null;
   state.editingInvoiceStatus = null;
   state.editingInvoiceNumber = null;
