@@ -38,6 +38,7 @@ La aplicacion funciona exclusivamente con Supabase. Si faltan las variables de c
 5. Ejecuta `supabase/lasheras_clients_seed.sql` para dar de alta los clientes del Excel de Fincas.
 6. En instalaciones existentes, ejecuta `supabase/migration_fer_credit_notes.sql` para activar las facturas de abono y su numeracion `AB-` independiente.
 7. En instalaciones existentes, ejecuta `supabase/migration_fer_atomic_invoice_registration.sql` antes de desplegar el codigo actualizado. El registro de facturas Fer Consulting sera atomico e idempotente.
+   A continuación ejecuta `supabase/migration_fer_consecutive_invoices.sql` en Supabase antes de desplegar la aplicación. La vista previa y el registro de facturas ordinarias de Fer Consulting usan el mismo cálculo.
 8. Copia `.env.example` a `.env` y rellena:
 
 ```bash

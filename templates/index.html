@@ -312,7 +312,7 @@
           <output class="counter-preview" id="sCounterPreview">S-1</output>
           {% else %}
           <label>Prefijo<input id="counterPrefixEdit" required /></label>
-          <label>Siguiente numero<input id="counterSequenceEdit" type="number" min="1" step="1" required /></label>
+          <label>Siguiente número automático<input id="counterSequenceEdit" type="number" readonly /></label>
           <output class="counter-preview" id="counterPreview">-</output>
           <label>Prefijo abonos<input id="creditNotePrefixEdit" required /></label>
           <label>Siguiente numero abonos<input id="creditNoteSequenceEdit" type="number" min="1" step="1" required /></label>
@@ -424,6 +424,6 @@
     </div>
   </section>
   <script>window.APP_COMPANY = {{ company_slug | tojson }};</script>
-  <script src="{{ url_for('static', path='/js/app.js') }}"></script>
+  <script src="{{ url_for('static', path='/js/app.js') }}?v=20261214"></script>
 </body>
 </html>

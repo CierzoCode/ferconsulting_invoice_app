@@ -419,6 +419,11 @@ async function api(path, options = {}) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const detail = data.detail;
+    if (res.status === 409 && detail?.next) {
+      const error = new Error(detail.message);
+      error.next = detail.next;
+      throw error;
+    }
     const message = Array.isArray(detail)
       ? detail.map(err => `${(err.loc || []).join('.')}: ${err.msg}`).join(' | ')
       : (typeof detail === 'string' ? detail : JSON.stringify(detail || data));
@@ -813,6 +818,7 @@ function collectPayload(status = 'pendiente_envio') {
 }
 
 async function registerInvoice() {
+  if (qs('#registerBtn').disabled) return;
   selectClientByInput();
   updatePrintTexts();
   const payload = collectPayload();
@@ -829,6 +835,9 @@ async function registerInvoice() {
       sessionStorage.setItem(invoiceRequestKey, requestId);
     }
     payload.request_id = requestId;
+    if (payload.invoice_type === 'invoice') {
+      payload.expected_invoice_number = qs('#invoicePrefixText').textContent + qs('#sequenceInput').value;
+    }
   }
   const btn = qs('#registerBtn');
   btn.disabled = true;
@@ -847,6 +856,9 @@ async function registerInvoice() {
       state.settings.s_invoice_number = data.next.s_invoice_number ?? state.settings.s_invoice_number;
       state.settings.s_prefix = data.next.s_prefix ?? state.settings.s_prefix;
       state.settings.fiscal_year = data.next.fiscal_year || state.settings.fiscal_year;
+    } else if (payload.expected_invoice_number) {
+      state.settings.sequence = Number(invoice.sequence) + 1;
+      state.settings.invoice_number = invoice.invoice_number.replace(/\d+$/, String(state.settings.sequence));
     }
     if (data.proforma_next) {
       state.settings.proforma_sequence = data.proforma_next.proforma_sequence;
@@ -863,6 +875,11 @@ async function registerInvoice() {
     clearForm(false);
     await loadLastInvoices();
   } catch (err) {
+    if (err.next) {
+      Object.assign(state.settings, err.next);
+      updateInvoiceNumberDisplay();
+      fillCounterForm();
+    }
     toast(err.message || 'Error registrando factura');
   } finally {
     btn.disabled = false;

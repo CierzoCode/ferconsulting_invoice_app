@@ -193,6 +193,7 @@ class InvoiceIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     request_id: Optional[UUID] = None
+    expected_invoice_number: Optional[str] = None
     invoice_type: str = "invoice"
     invoice_series: str = "numeric"
     invoice_date: Optional[date] = None
@@ -759,6 +760,8 @@ class SupabaseStore:
         return {"sequence": int(data["sequence"]), "invoice_number": data["invoice_number"]}
 
     def preview_invoice_number(self, fiscal_year: int) -> dict[str, Any]:
+        if current_company_slug() == DEFAULT_COMPANY_SLUG:
+            return self.client().rpc("preview_fer_invoice", {"p_year": fiscal_year}).execute().data
         prefix = current_settings().get("invoice_prefix", "FAC-")
         result = self.client().table(table_name("invoice_counters")).select("next_sequence,prefix").eq("year", fiscal_year).limit(1).execute()
         row = (result.data or [{}])[0]
@@ -1039,12 +1042,13 @@ class SupabaseStore:
     def create_fer_invoice_atomic(self, invoice: dict[str, Any]) -> dict[str, Any]:
         items = invoice.pop("items")
         try:
-            result = self.client().rpc("create_fer_invoice_atomic", {
+            rpc = "register_fer_invoice" if invoice["invoice_type"] == "invoice" else "create_fer_invoice_atomic"
+            result = self.client().rpc(rpc, {
                 "p_invoice": invoice,
                 "p_items": items,
             }).execute()
         except Exception as exc:
-            if "create_fer_invoice_atomic" in str(exc) and ("schema cache" in str(exc) or "could not find" in str(exc).lower()):
+            if rpc in str(exc) and ("schema cache" in str(exc) or "could not find" in str(exc).lower()):
                 raise HTTPException(status_code=503, detail="Falta aplicar la migracion de registro atomico de facturas.") from exc
             raise
         return result.data
@@ -1335,7 +1339,16 @@ def create_invoice(payload: InvoiceIn, request: Request, user: dict[str, Any] = 
     }
     if current_company_slug() == DEFAULT_COMPANY_SLUG:
         invoice["id"] = str(payload.request_id or uuid4())
+        if invoice_type == "invoice":
+            if not payload.expected_invoice_number:
+                raise HTTPException(status_code=409, detail="Recarga la página para confirmar el número de factura.")
+            invoice["invoice_number"] = payload.expected_invoice_number
         atomic_result = store.create_fer_invoice_atomic(deepcopy(invoice))
+        if "conflict" in atomic_result:
+            raise HTTPException(status_code=409, detail={
+                "message": "El número ha cambiado. Revisa el nuevo número y vuelve a generar el PDF antes de registrar.",
+                "next": atomic_result["conflict"],
+            })
         saved = atomic_result["invoice"]
         created = atomic_result["created"]
     else:
@@ -1466,6 +1479,10 @@ def update_invoice_counter(payload: InvoiceCounterIn, request: Request, user: di
     if not is_lasheras and ((counter.credit_note_prefix is None) != (counter.credit_note_next_sequence is None)):
         raise HTTPException(status_code=400, detail="Indica el prefijo y el siguiente numero de los abonos.")
     store = active_store()
+    if not is_lasheras:
+        preview = store.preview_invoice_number(counter.fiscal_year)
+        if counter.next_sequence != preview["sequence"]:
+            raise HTTPException(status_code=409, detail=f"El siguiente número de factura debe ser {preview['sequence']}.")
     if is_lasheras:
         store.ensure_lasheras_dual_numbering_ready()
     elif counter.credit_note_prefix is not None and counter.credit_note_next_sequence is not None:
