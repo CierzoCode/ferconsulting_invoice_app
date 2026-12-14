@@ -28,7 +28,6 @@ const state = {
     delivery: 'all',
     search: '',
   },
-  invoicesLoaded: false,
   invoiceHistoryLoaded: false,
   rows: 10,
   editingInvoiceId: null,
@@ -977,10 +976,7 @@ async function loadLastInvoices() {
     const invoices = await api('/api/invoices');
     if (state.invoiceHistoryLoaded) {
       invoices.forEach(invoice => upsertStateRow('invoices', invoice));
-    } else {
-      state.invoices = invoices;
     }
-    state.invoicesLoaded = true;
     if (qs('#kpiView')?.classList.contains('active')) {
       renderKpiFilters();
       renderKpiDashboard();
@@ -1002,7 +998,6 @@ async function loadConfig() {
     state.clientPrices = data.client_prices || [];
     state.users = data.users || [];
     state.invoices = data.invoices || [];
-    state.invoicesLoaded = true;
     state.invoiceHistoryLoaded = false;
     state.settings = { ...state.settings, ...(data.settings || {}) };
     fillDataLists();
@@ -1083,7 +1078,12 @@ function renderUsersTable() {
 
 function renderInvoicesTable() {
   const statusOptions = ['proforma', 'pendiente_envio', 'enviada', 'pagada'];
-  const rows = state.invoices.filter(inv => rowMatchesTerms(inv, tableSearchTerms('invoices'), ['invoice_number', row => invoiceTypeLabel(row.invoice_type), 'client_name', 'payment_method', 'delivery_method', 'status', 'total']));
+  const terms = tableSearchTerms('invoices');
+  const fields = [
+    'invoice_number', 'invoice_date', invoiceDateLabel,
+    row => invoiceTypeLabel(row.invoice_type), 'client_name', 'payment_method', 'delivery_method', 'status', 'total',
+  ];
+  const rows = state.invoices.filter(inv => rowMatchesTerms(inv, terms, fields));
   qs('#invoicesTable').innerHTML = rows.length ? rows.map(inv => {
     const status = inv.status || (inv.invoice_type === 'proforma' ? 'proforma' : 'pendiente_envio');
     const options = statusOptions.map(opt => `<option value="${opt}" ${opt === status ? 'selected' : ''}>${opt}</option>`).join('');
@@ -1315,7 +1315,6 @@ async function loadKpis(force = false) {
   try {
     if (force || !state.invoiceHistoryLoaded) {
       state.invoices = await api('/api/invoices?full=true');
-      state.invoicesLoaded = true;
       state.invoiceHistoryLoaded = true;
     }
     renderKpiFilters();

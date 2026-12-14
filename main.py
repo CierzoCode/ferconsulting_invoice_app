@@ -1054,20 +1054,32 @@ class SupabaseStore:
         return result.data
 
     def list_invoices(self, limit: Optional[int] = 50, include_items: bool = False) -> list[dict[str, Any]]:
-        def query_invoices(include_deleted_filter: bool = True):
+        def invoice_query(include_deleted_filter: bool):
             query = self.client().table(table_name("invoices")).select("*")
             if include_deleted_filter:
                 query = query.is_("deleted_at", "null")
-            query = query.order("created_at", desc=True)
-            return query.limit(limit) if limit is not None else query
+            return query.order("created_at", desc=True).order("id", desc=True)
+
+        def query_invoices(include_deleted_filter: bool = True):
+            if limit is not None:
+                return invoice_query(include_deleted_filter).limit(limit).execute().data or []
+
+            # El histórico puede superar el máximo de filas por petición de Supabase.
+            rows = []
+            page_size = 500
+            while True:
+                query = invoice_query(include_deleted_filter)
+                page = query.range(len(rows), len(rows) + page_size - 1).execute().data or []
+                rows.extend(page)
+                if len(page) < page_size:
+                    return rows
 
         try:
-            result = query_invoices().execute()
+            invoices = query_invoices()
         except Exception as exc:
             if "deleted_at" not in str(exc):
                 raise
-            result = query_invoices(include_deleted_filter=False).execute()
-        invoices = result.data or []
+            invoices = query_invoices(include_deleted_filter=False)
         if not include_items or not invoices:
             return invoices
 
@@ -1075,17 +1087,18 @@ class SupabaseStore:
         if not invoice_ids:
             return invoices
 
-        items_result = (
-            self.client()
-            .table(table_name("invoice_items"))
-            .select("*")
-            .in_("invoice_id", invoice_ids)
-            .order("line_number")
-            .execute()
-        )
         items_by_invoice: dict[str, list[dict[str, Any]]] = {}
-        for item in items_result.data or []:
-            items_by_invoice.setdefault(str(item.get("invoice_id")), []).append(item)
+        for start in range(0, len(invoice_ids), 100):
+            items_result = (
+                self.client()
+                .table(table_name("invoice_items"))
+                .select("*")
+                .in_("invoice_id", invoice_ids[start:start + 100])
+                .order("line_number")
+                .execute()
+            )
+            for item in items_result.data or []:
+                items_by_invoice.setdefault(str(item.get("invoice_id")), []).append(item)
         for invoice in invoices:
             invoice["items"] = items_by_invoice.get(str(invoice.get("id")), [])
         return invoices
@@ -1457,7 +1470,7 @@ def config(user: dict[str, Any] = Depends(require_roles("admin", "gestor", "lect
         "services": load_services(),
         "client_prices": load_client_prices(),
         "users": [public_user(user) for user in load_users()] if user.get("role") == "admin" else [],
-        "invoices": load_invoices_safe(),
+        "invoices": load_invoices_safe(limit=None),
         "settings": {**settings, **next_invoice_preview(), **next_proforma_preview(), **next_credit_note_preview()},
     }
 
